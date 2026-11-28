@@ -88,7 +88,7 @@ K3 系列缓存写入可能按 5min / 1h TTL 单独计费；DSH 目录当前将 
 
 `our-free-model` 与 `our-free-model-region` 按 0 计费，并在界面显示“免费”。免费额度可能受上游限制；它不会让 `tokenUsage` 失真。
 
-## 5. 缓存节省
+## 5. 平台缓存折扣（不计入插件节省）
 
 Super DSH 同时计算：
 
@@ -100,7 +100,7 @@ cacheSavings = max(0, noCacheCost - actualCost)
 cacheHitRate = cacheRead / (input + cacheRead + cacheWrite)
 ```
 
-这样你能看到“如果不命中缓存要花多少”，而不是只看到总 Token。
+这样你能看到“如果不命中缓存要花多少”，而不是只看到总 Token。这部分折扣来自 DeepSeek 平台的缓存体系，不能算作 Super DSH 的节省，也不会从总开支中再次扣除。
 
 ## 6. 自动调优如何省钱
 
