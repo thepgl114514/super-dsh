@@ -140,6 +140,18 @@ action="search" query="Cloudflare"      # 全档案 + 原文搜索
 
 模式保存在 `settings.json`，刷新后保留。缓存折扣仍归功于 DeepSeek 平台，不计入插件节省。
 
+### 3.9 工具输出实时压缩
+
+控制台 → **总览 → 工具输出实时压缩**：
+
+- 大块工具输出先落盘，再给模型一个带 `super_expand` / locator 的精简版；
+- 跨轮相同输出（10 分钟窗口）替换为 stub；
+- 错误输出、`read`、`super_context`、`super_expand` 全部豁免；
+- 只压当前结果一次，不重写历史，保护缓存；
+- 默认开启，可单独关闭压缩或去重。
+
+实测 300 行日志样本：`25,893 B → 3,933 B`（约 84.8%），原文可一键取回。
+
 ---
 
 ## 4. Super Agent：把多个会话连起来
@@ -396,6 +408,11 @@ super-dsh/
 | `maxOutputTokens` | `0` | 输出上限；0 = 平台最大 |
 | `maxConcurrency` | `0` | 索引并发；0 = 平台最高 |
 | `usdCnyRate` | `7.1` | 控制台 USD → CNY 汇率 |
+| `liveCompress` | `true` | 当前轮工具输出实时压缩 |
+| `liveDedupe` | `true` | 跨轮相同工具输出去重 |
+| `liveMinBytes` | `1400` | 触发压缩的最小字节 |
+| `liveDedupeTtlMs` | `600000` | 去重窗口（毫秒） |
+| `liveMaxBytes` | `8388608` | 单次处理上限 |
 | `autoTune` | `true` | 首次启动后自动选择本机最佳设置 |
 | `pwshPath` | `''` | 显式 pwsh 路径；空 = 自动检测 |
 | `pricing` | `{}` | 覆盖默认单价表 |

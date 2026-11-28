@@ -62,6 +62,13 @@ window.__ModuleLoader__.load({
       return [open, bus.set]
     }
 
+    function fmtSize(value) {
+      const n = Number(value) || 0
+      if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(2)} MB`
+      if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`
+      return `${Math.round(n)} B`
+    }
+
     function fmtInt(value) {
       const number = Number(value) || 0
       if (number >= 1e9) return `${(number / 1e9).toFixed(2)}B`
@@ -253,6 +260,40 @@ window.__ModuleLoader__.load({
         : h(Pill, null, '可整理')))
     }
 
+    function LiveCard(props) {
+      const live = props.live || {}
+      const refresh = props.refresh
+      const [busy, setBusy] = useState('')
+      const toggle = async (key, value) => {
+        setBusy(key)
+        try {
+          await apiPost({ action: key === 'compress' ? 'setLiveCompress' : 'setLiveDedupe', enabled: value })
+          await refresh?.()
+        } catch (error) { alert(String(error?.message ?? error)) }
+        setBusy('')
+      }
+      const pct = Math.round((live.savedPercent || 0) * 100)
+      return h(Card, { className: 'sd-important' },
+        h('div', { className: 'sd-card-head' },
+          h('div', null,
+            h('div', { className: 'sd-eyebrow' }, 'LIVE TOOL SAVER'),
+            h('h2', null, '工具输出实时压缩')),
+          h('div', { className: 'sd-inline' },
+            h(Pill, { tone: live.enabled ? 'good' : '' }, live.enabled ? '压缩开启' : '压缩关闭'),
+            h(Pill, { tone: live.dedupe ? 'good' : '' }, live.dedupe ? '去重开启' : '去重关闭'))),
+        h('p', { className: 'sd-dim' }, '只处理当前轮的大块工具输出：先落盘原文，再给模型带取回路径的精简版。错误输出、read、super_context、super_expand 不压；不重写历史，保护缓存。'),
+        live.enabled ? h('div', { className: 'sd-kpis sd-kpis-three' },
+          h(Kpi, { label: '压缩 / 去重', value: `${fmtInt(live.compressions)} / ${fmtInt(live.dedupes)}`, sub: `${fmtSize(live.bytesBefore)} → ${fmtSize(live.bytesAfter)}` }),
+          h(Kpi, { label: '实时节省', value: fmtSize(live.savedBytes), sub: `${pct}% · 约 ${fmtInt(live.avoidedTokens)} token` }),
+          h(Kpi, { label: '最近命中', value: live.recent?.[0]?.tool || '—', sub: live.recent?.[0]?.detail || '等待下一次大输出' })) : null,
+        live.enabled && live.byTool?.length ? h('div', { className: 'sd-live-tools' }, live.byTool.slice(0, 6).map((row) =>
+          h('span', { key: row.tool, className: 'sd-live-tool' }, `${row.tool} · ${fmtSize(row.saved)}`))) : null,
+        h('div', { className: 'sd-inline', style: { marginTop: 10 } },
+          h('button', { className: 'sd-btn', disabled: busy === 'compress', onClick: () => toggle('compress', !live.enabled) }, live.enabled ? '关闭实时压缩' : '开启实时压缩'),
+          h('button', { className: 'sd-btn ghost', disabled: busy === 'dedupe', onClick: () => toggle('dedupe', !live.dedupe) }, live.dedupe ? '关闭去重' : '开启去重'),
+          h('span', { className: 'sd-dim', style: { fontSize: 10 } }, '大输出可用 super_expand 取回原文')))
+    }
+
     function OverviewTab(props) {
       const data = props.data
       const setTab = props.setTab
@@ -296,6 +337,7 @@ window.__ModuleLoader__.load({
             label: 'PowerShell', value: data?.powerShell?.ok ? data.powerShell.version : '5.1',
             sub: data?.powerShell?.ok ? '内置 pwsh 已使用 7.x' : '建议升级到 PowerShell 7',
           })),
+        h(LiveCard, { live: data?.live, refresh: props.refresh }),
         alertsCard,
         h('div', { className: 'sd-two-col' },
           h(Card, null,
@@ -917,7 +959,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'sd-console-body' },
           error ? h('div', { className: 'sd-banner danger' }, h(Icon, { name: 'info' }), ` ${error}。请确认 Host 半已加载，并刷新页面。`) : null,
           !data ? h('div', { className: 'sd-loading' }, COPY.loading) : null,
-          data && tab === 'overview' ? h(OverviewTab, { data, setTab, select }) : null,
+          data && tab === 'overview' ? h(OverviewTab, { data, setTab, select, refresh }) : null,
           data && tab === 'context' ? h(ContextTab, { data, selected, setSelected, refresh }) : null,
           data && tab === 'agent' ? h(AgentTab, { data, refresh }) : null,
           data && tab === 'security' ? h(SecurityTab, { data, refresh }) : null,
@@ -1033,6 +1075,8 @@ window.__ModuleLoader__.load({
 .sd-segment button{border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;padding:5px 10px;border-radius:6px;cursor:pointer}
 .sd-segment button.active{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-primary-inverted,#fff);font-weight:650}
 .sd-small{font-size:10.5px;line-height:1.6}
+.sd-live-tools{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.sd-live-tool{font-size:9px;padding:4px 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:6px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2)}
 .sd-kpi{border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-2);padding:12px 13px;min-width:0}
 .sd-kpi.accent{border-color:color-mix(in sr,#f26522 35%,var(--dsw-alias-border-l1));background:linear-gradient(140deg,color-mix(in sr,#f26522 7%,var(--dsw-alias-bg-layer-2)),var(--dsw-alias-bg-layer-2))}
 .sd-kpi-label{font-size:10.5px;color:var(--dsw-alias-label-tertiary);letter-spacing:.02em}

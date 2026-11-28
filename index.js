@@ -24,6 +24,7 @@ import { ContextIndexer } from './lib/indexer.js'
 import { detectPowerShell, ensureRuntimeOnPath, installPowerShell } from './lib/powershell.js'
 import { clip, oneLine } from './lib/core.js'
 import { collectModelRoutes, hardwareFacts, recommendSettings } from './lib/autotune.js'
+import { LiveToolOptimizer } from './lib/live.js'
 
 export const name = 'super-dsh'
 
@@ -77,6 +78,11 @@ function readConfig(config) {
     contextCardMode: String(valueOf(config, 'contextCardMode', 'minimal') || 'minimal'),
     mode: String(valueOf(config, 'mode', 'auto') || 'auto'),
     autoFast: valueOf(config, 'autoFast', true) !== false,
+    liveCompress: valueOf(config, 'liveCompress', true) !== false,
+    liveDedupe: valueOf(config, 'liveDedupe', true) !== false,
+    liveMinBytes: Math.max(400, Number(valueOf(config, 'liveMinBytes', 1400)) || 1400),
+    liveDedupeTtlMs: Math.max(1000, Number(valueOf(config, 'liveDedupeTtlMs', 600000)) || 600000),
+    liveMaxBytes: Math.max(65536, Number(valueOf(config, 'liveMaxBytes', 8388608)) || 8388608),
     toolOutputPreview: Math.max(200, Number(valueOf(config, 'toolOutputPreview', 600)) || 600),
     readLimit: Math.max(2000, Number(valueOf(config, 'readLimit', 12000)) || 12000),
     maxContextTokens: Math.max(0, Number(valueOf(config, 'maxContextTokens', 0)) || 0),
@@ -183,6 +189,8 @@ export function apply(ctx, rawConfig) {
   const indexer = new ContextIndexer({
     ctx, store, source, ledger, config: initialConfig, logger,
   })
+  const live = new LiveToolOptimizer({ ctx, dataDir, logger, config: initialConfig })
+  live.load().then(() => live.attach()).catch((error) => logger.warn?.(`super-dsh: live optimizer failed: ${String(error?.message ?? error)}`))
   let readyError = ''
   let powerShellCache = { at: 0, value: null }
   const agentDisposers = new Map()
@@ -719,6 +727,7 @@ export function apply(ctx, rawConfig) {
       version: readVersion(),
       now: Date.now(),
       dataDir,
+      live: live.dashboard(),
       scope: currentScope ? 'current' : 'all',
       requestedSessionId: requestedSessionId || '',
       current,
@@ -747,6 +756,8 @@ export function apply(ctx, rawConfig) {
         contextCardMode: indexer.config.contextCardMode,
         mode: settings.mode || 'auto',
         autoFast: settings.autoFast !== false,
+        liveCompress: live.dashboard().enabled,
+        liveDedupe: live.dashboard().dedupe,
         toolOutputPreview: indexer.config.toolOutputPreview,
         readLimit: indexer.config.readLimit,
         maxContextTokens: indexer.config.maxContextTokens,
@@ -927,6 +938,34 @@ export function apply(ctx, rawConfig) {
         }
         return
       }
+      if (action === 'setLiveCompress') {
+        settings.liveCompress = Boolean(body.enabled)
+        live.setConfig({ liveCompress: settings.liveCompress })
+        await store.write('settings.json', settings)
+        sendJson(res, 200, { ok: true, liveCompress: settings.liveCompress })
+        return
+      }
+      if (action === 'setLiveDedupe') {
+        settings.liveDedupe = Boolean(body.enabled)
+        live.setConfig({ liveDedupe: settings.liveDedupe })
+        await store.write('settings.json', settings)
+        sendJson(res, 200, { ok: true, liveDedupe: settings.liveDedupe })
+        return
+      }
+      if (action === 'resetLive') {
+        live.stats.compressions = 0
+        live.stats.dedupes = 0
+        live.stats.bytesBefore = 0
+        live.stats.bytesAfter = 0
+        live.stats.savedBytes = 0
+        live.stats.avoidedTokens = 0
+        live.stats.skipped = 0
+        live.stats.lastSkip = ''
+        live.stats.byTool.clear()
+        live.stats.recent.length = 0
+        sendJson(res, 200, { ok: true })
+        return
+      }
       if (action === 'setMode') {
         const mode = String(body.mode ?? 'auto')
         if (!MODE_IDS.includes(mode)) throw new Error(`mode must be one of: ${MODE_IDS.join(', ')}`)
@@ -978,6 +1017,7 @@ export function apply(ctx, rawConfig) {
         try { dispose() } catch {}
       }
       agentDisposers.clear()
+      live.close()
       ledger.flush().catch(() => {})
     }, 'super-dsh: cleanup')
   })
