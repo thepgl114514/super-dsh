@@ -594,10 +594,19 @@ window.__ModuleLoader__.load({
       const refresh = props.refresh
       const [busy, setBusy] = useState('')
       const [output, setOutput] = useState('')
+      const [budget, setBudget] = useState('')
       const status = data?.powerShell || {}
+      useEffect(() => {
+        if (data?.settings?.dailyBudgetUsd != null) setBudget(String(data.settings.dailyBudgetUsd))
+      }, [data?.settings?.dailyBudgetUsd])
       const setAuto = async () => {
         setBusy('auto')
         try { await apiPost({ action: 'setAutoIndex', enabled: !data?.settings?.autoIndex }); await refresh() } catch (error) { alert(String(error.message || error)) }
+        setBusy('')
+      }
+      const saveBudget = async () => {
+        setBusy('budget')
+        try { await apiPost({ action: 'setBudget', amountUsd: Number(budget) }); await refresh() } catch (error) { alert(String(error.message || error)) }
         setBusy('')
       }
       const install = async () => {
@@ -617,6 +626,9 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sd-setting-row' },
             h('div', null, h('div', { className: 'sd-setting-title' }, '回合结束后自动整理'), h('div', { className: 'sd-dim' }, '每个 turn/end 后延迟约 12 秒增量整理；新内容不足阈值会跳过，避免频繁调用。')),
             h('button', { className: `sd-switch ${data?.settings?.autoIndex ? 'on' : ''}`, onClick: setAuto, disabled: busy === 'auto', role: 'switch', 'aria-checked': Boolean(data?.settings?.autoIndex) }, h('span'))),
+          h('div', { className: 'sd-form-row' },
+            h('input', { className: 'sd-input', type: 'number', min: '0', step: '0.1', value: budget, onChange: (event) => setBudget(event.target.value), placeholder: '每日 AI 预算（USD）' }),
+            h('button', { className: 'sd-btn', onClick: saveBudget, disabled: busy === 'budget' }, busy === 'budget' ? '保存中…' : '保存每日预算')),
           h('dl', { className: 'sd-dl' },
             h('dt', null, '章节目标大小'), h('dd', null, `${fmtInt(data?.settings?.chapterChars)} 字符`),
             h('dt', null, '单会话采样上限'), h('dd', null, `${fmtInt(data?.settings?.maxSessionChars)} 字符`),
