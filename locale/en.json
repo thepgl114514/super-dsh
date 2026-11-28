@@ -1,0 +1,10 @@
+{
+  "meta": {
+    "title": "Super DSH",
+    "description": "Layered long-context archive, Super Agent Session links, API cost/anomaly monitoring, and PowerShell 7 provisioning."
+  },
+  "panel": {
+    "title": "Super DSH Console",
+    "description": "Open the layered context archive, Super Agent groups, and API security console."
+  }
+}

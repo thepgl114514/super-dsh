@@ -1,0 +1,10 @@
+{
+  "meta": {
+    "title": "Super DSH",
+    "description": "超长上下文分层档案、Super Agent 多会话关联、API 费用与异常监测，以及 PowerShell 7 替换。"
+  },
+  "panel": {
+    "title": "Super DSH 控制台",
+    "description": "打开分层上下文档案、Super Agent 关联组与 API 安全控制台。"
+  }
+}

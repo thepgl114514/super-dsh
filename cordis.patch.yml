@@ -1,0 +1,20 @@
+# Super DSH bundle patch. Installed locally with:
+#   dsh plugin --profile <profile> add <path-to-this-directory>
+# or through the Harness plugin_manager install_bundle action.
+- insert:
+    - id: super-dsh
+      name: super-dsh
+      config:
+        autoIndex: true
+        autoIndexMinNewChars: 1800
+        chapterChars: 26000
+        maxSessionChars: 700000
+        maxChapterCalls: 6
+        dailyBudgetUsd: 2
+        officialGapWarningUsd: 0.5
+        hourlyCallWarning: 120
+        minuteCallWarning: 20
+        maxGroupMembers: 10
+        indexModel: ''
+        pwshPath: ''
+        pricing: {}
