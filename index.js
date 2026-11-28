@@ -564,7 +564,7 @@ export function apply(ctx, rawConfig) {
         const status = powerShellStatus(true)
         const usage = ledger.dashboard()
         return {
-          ok: true, version: VERSION, dataDir,
+          ok: true, version: readVersion(), dataDir,
           sessions: (await source.list()).length,
           indexes: indexer.list().length,
           groups: indexer.groups.length,
@@ -633,8 +633,9 @@ export function apply(ctx, rawConfig) {
   // -------------------------------------------------------------------------
   // Package-private HTTP API and assets
   // -------------------------------------------------------------------------
-  async function dashboardPayloadReal(requestedSessionId) {
-    const usage = ledger.dashboard()
+  async function dashboardPayloadReal(requestedSessionId, scope = 'all') {
+    const currentScope = scope === 'current' && requestedSessionId
+    const usage = currentScope ? ledger.sessionDashboard(requestedSessionId) : ledger.dashboard()
     const sessions = indexer.dashboardSessions((await source.list()).slice(0, 100)).map((session) => ({
       ...session,
       exactUsage: exactUsageOf(session.id),
@@ -645,16 +646,26 @@ export function apply(ctx, rawConfig) {
       current.exactUsage = exactUsageOf(requestedSessionId)
       current.ledgerUsage = ledgerUsageOf(requestedSessionId)
     }
-    const reconciliation = exactAggregate(sessions)
+    const reconciliation = currentScope
+      ? {
+          ...exactAggregate([sessions.find((session) => session.id === requestedSessionId)].filter(Boolean)),
+          note: '当前为单会话视图；差额仅针对该会话。',
+        }
+      : exactAggregate(sessions)
     usage.exact = reconciliation
+    const allIndexes = indexer.list()
+    const visibleIndexes = currentScope
+      ? allIndexes.filter((index) => index.sessionId === requestedSessionId)
+      : allIndexes
     return {
       ok: true,
-      version: VERSION,
+      version: readVersion(),
       now: Date.now(),
       dataDir,
+      scope: currentScope ? 'current' : 'all',
       requestedSessionId: requestedSessionId || '',
       current,
-      indexes: indexer.list().map((index) => ({
+      indexes: visibleIndexes.map((index) => ({
         sessionId: index.sessionId, title: index.title, cwd: index.cwd,
         updatedAt: index.updatedAt, chapters: index.chapters.length,
         summary: index.project?.summary ?? '', keyPoints: index.project?.keyPoints ?? [],
@@ -716,7 +727,10 @@ export function apply(ctx, rawConfig) {
     const parsed = new URL(String(req.url ?? '/'), 'http://127.0.0.1')
     if (req.method === 'GET' && parsed.pathname === '/super-dsh/api/dashboard') {
       await ready
-      sendJson(res, 200, await dashboardPayloadReal(parsed.searchParams.get('sessionId') || ''))
+      sendJson(res, 200, await dashboardPayloadReal(
+        parsed.searchParams.get('sessionId') || '',
+        parsed.searchParams.get('scope') === 'current' ? 'current' : 'all',
+      ))
       return
     }
     if (req.method === 'POST' && parsed.pathname === '/super-dsh/api/action') {

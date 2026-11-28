@@ -54,6 +54,8 @@ dsh plugin --profile desktop add github:thepgl114514/super-dsh
 4. Link related Sessions in **Super Agent**.
 5. Check **API Security** and enter the provider's official daily total to detect unrecorded calls.
 6. Open **Settings → PowerShell 7** to install/verify PowerShell 7.
+7. The console follows the current Session by default; switch **Settings → Data range** to “All conversations” for machine-wide totals.
+8. Open **Compare** to read this machine's Token Saver dashboard beside the archive numbers (the two plugins compress different layers; cache discounts are not counted as either plugin's savings).
 
 Full Chinese manual: [README.zh-CN.md](README.zh-CN.md). Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Privacy: [docs/PRIVACY.md](docs/PRIVACY.md).
 

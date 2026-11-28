@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
       tagline: '超长上下文 · Super Agent · API 安全',
       tabs: [
         ['overview', '总览'], ['context', '上下文'], ['agent', 'Super Agent'],
-        ['security', 'API 安全'], ['settings', '设置'], ['about', '关于'],
+        ['security', 'API 安全'], ['compare', '对比'], ['settings', '设置'], ['about', '关于'],
       ],
       loading: '正在读取 Super DSH 数据…',
       empty: '还没有数据。',
@@ -80,7 +80,7 @@ window.__ModuleLoader__.load({
     function pct(part, total) { return total > 0 ? Math.round(part * 100 / total) : 0 }
 
     async function apiGet(query) {
-      const response = await fetch(`${API}/dashboard${query ? `?sessionId=${encodeURIComponent(query)}` : ''}`, {
+      const response = await fetch(`${API}/dashboard${query ? `?${query}` : ''}`, {
         headers: { accept: 'application/json' }, credentials: 'same-origin',
       })
       if (!response.ok) throw new Error(`Super DSH API HTTP ${response.status}`)
@@ -97,7 +97,7 @@ window.__ModuleLoader__.load({
       return value
     }
 
-    function useDashboard(sessionId, intervalMs = 5000) {
+    function useDashboard(sessionId, scope = 'current', intervalMs = 5000) {
       const [data, setData] = useState(null)
       const [error, setError] = useState('')
       const [nonce, setNonce] = useState(0)
@@ -105,7 +105,8 @@ window.__ModuleLoader__.load({
         let alive = true
         const tick = async () => {
           try {
-            const next = await apiGet(sessionId)
+            const query = `${sessionId ? `sessionId=${encodeURIComponent(sessionId)}&` : ''}scope=${scope === 'current' ? 'current' : 'all'}`
+            const next = await apiGet(query)
             if (!alive) return
             setData(next)
             setError('')
@@ -116,8 +117,41 @@ window.__ModuleLoader__.load({
         tick()
         const timer = setInterval(tick, intervalMs)
         return () => { alive = false; clearInterval(timer) }
-      }, [sessionId, intervalMs, nonce])
+      }, [sessionId, scope, intervalMs, nonce])
       return [data, error, () => setNonce((value) => value + 1)]
+    }
+
+    function useCurrentSessionId(props) {
+      const useSessions = props?.useSessions
+      // Slot standard prop. The main-view retention bit identifies the conversation
+      // the user is currently looking at.
+      return useSessions
+        ? useSessions((state) => {
+            const entry = Object.entries(state?.byId ?? {}).find(([, row]) => (row?.retainedBy?.mainView ?? 0) > 0)
+            return entry ? entry[0] : ''
+          })
+        : ''
+    }
+
+    function useTokenSaver(intervalMs = 5000) {
+      const [data, setData] = useState(null)
+      useEffect(() => {
+        let alive = true
+        const tick = async () => {
+          try {
+            const response = await fetch('/save-token/api/dashboard', { credentials: 'same-origin' })
+            if (!response.ok) { if (alive) setData(null); return }
+            const value = await response.json()
+            if (alive) setData(value)
+          } catch {
+            if (alive) setData(null)
+          }
+        }
+        tick()
+        const timer = setInterval(tick, intervalMs)
+        return () => { alive = false; clearInterval(timer) }
+      }, [intervalMs])
+      return data
     }
 
     function useNow(intervalMs = 30000) {
@@ -648,6 +682,79 @@ window.__ModuleLoader__.load({
       return Number(official?.amountUsd) || 0
     }
 
+    function fmtBytes(value) {
+      const n = Number(value) || 0
+      if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(2)} MB`
+      if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`
+      return `${Math.round(n)} B`
+    }
+
+    function CompareTab(props) {
+      const data = props.data
+      const ts = useTokenSaver()
+      const indexes = data?.indexes || []
+      const full = indexes.reduce((sum, item) => sum + (item.stats?.chars || 0), 0)
+      const archive = indexes.reduce((sum, item) => sum + (item.compression?.archiveChars || 0), 0)
+      const savedChars = Math.max(0, full - archive)
+      const dshRatio = full > 0 ? 1 - archive / full : 0
+      const dshTokens = Math.round(savedChars / 2.6)
+      const chapters = indexes.reduce((sum, item) => sum + (item.chapters || 0), 0)
+      const c = ts?.compression || {}
+      const tsBefore = Number(c.bytesBefore) || 0
+      const tsAfter = Number(c.bytesAfter) || 0
+      const tsSaved = Math.max(0, tsBefore - tsAfter)
+      const tsRatio = tsBefore > 0 ? 1 - tsAfter / tsBefore : 0
+      const tsAvoided = Number(ts?.totals?.avoidedTokens) || 0
+      const tsCalls = Number(c.count) || 0
+      const ratioWinner = dshRatio >= tsRatio ? 'Super DSH' : 'Token Saver'
+      const bytesWinner = savedChars >= tsSaved ? 'Super DSH' : 'Token Saver'
+      return h('div', { className: 'sd-stack' },
+        h(Card, { className: 'sd-important' },
+          h('div', { className: 'sd-card-head' },
+            h('div', null,
+              h('div', { className: 'sd-eyebrow' }, 'HEAD TO HEAD'),
+              h('h2', null, 'Super DSH vs Token Saver')),
+            h('div', { className: 'sd-inline' },
+              h(Pill, { tone: 'good' }, data?.scope === 'current' ? 'Super DSH：当前对话' : 'Super DSH：全部对话'),
+              h(Pill, { tone: 'warn' }, data?.scope === 'current' ? 'Token Saver：全局（其 API 无会话过滤）' : 'Token Saver：全局'))),
+          h('p', { className: 'sd-dim' }, '两者压缩的对象不同：Token Saver 主要压缩工具输出并在后续请求中反复回放；Super DSH 把整段项目历史整理成可导航档案。下面把“次数、原始体积、压缩后体积、节省量、压缩率”放在同一张表里。'),
+          h('div', { className: 'sd-compare-grid' },
+            h('div', { className: 'sd-compare-col' },
+              h('div', { className: 'sd-eyebrow' }, 'SUPER DSH'),
+              h('div', { className: 'sd-compare-big' }, `${Math.round(dshRatio * 100)}%`),
+              h('div', { className: 'sd-dim' }, '档案压缩率'),
+              h('dl', { className: 'sd-dl' },
+                h('dt', null, '压缩次数'), h('dd', null, `${chapters} 章 + ${indexes.length} 个项目`),
+                h('dt', null, '原始体积'), h('dd', null, `${fmtInt(full)} 字符`),
+                h('dt', null, '压缩后'), h('dd', null, `${fmtInt(archive)} 字符`),
+                h('dt', null, '节省'), h('dd', null, `${fmtInt(savedChars)} 字符`),
+                h('dt', null, '约合 Token'), h('dd', null, `~${fmtInt(dshTokens)}（单次读取）`))),
+            h('div', { className: 'sd-compare-col' },
+              h('div', { className: 'sd-eyebrow' }, 'TOKEN SAVER'),
+              h('div', { className: 'sd-compare-big' }, ts ? `${Math.round(tsRatio * 100)}%` : '—'),
+              h('div', { className: 'sd-dim' }, '工具输出字节压缩率'),
+              ts ? h('dl', { className: 'sd-dl' },
+                h('dt', null, '压缩次数'), h('dd', null, `${tsCalls} 次`),
+                h('dt', null, '原始体积'), h('dd', null, fmtBytes(tsBefore)),
+                h('dt', null, '压缩后'), h('dd', null, fmtBytes(tsAfter)),
+                h('dt', null, '节省'), h('dd', null, `${fmtBytes(tsSaved)} · ~${fmtInt(tsAvoided)} Token（含回放）`),
+                h('dt', null, '去重'), h('dd', null, `${c.dedupeHits || 0} 次 · ${fmtBytes(c.dedupeSavedBytes || 0)}`),
+                h('dt', null, '无损重编码'), h('dd', null, `${c.losslessEncodes || 0} 次`)) : h('div', { className: 'sd-empty' }, '未检测到 Token Saver 接口（/save-token/api/dashboard）。'))),
+          h('div', { className: 'sd-verdict' },
+            h('div', null, h('span', { className: 'sd-verdict-label' }, '压缩率赢家'), h('b', null, ratioWinner)),
+            h('div', null, h('span', { className: 'sd-verdict-label' }, '绝对节省体积赢家'), h('b', null, bytesWinner)),
+            h('div', null, h('span', { className: 'sd-verdict-label' }, '结论'), h('b', null, '不同层面的互补，不是二选一'))),
+          h('p', { className: 'sd-dim sd-small' }, `Token Saver 的 avoidedTokens 包含 ${fmtInt(ts?.compression?.replays || 0)} 次历史回放；Super DSH 的单次读取节省不乘回放次数。按“压缩率”Super DSH 更高；按“本机绝对字节”Token Saver 更多。两者叠加才是最优。Token Saver 当前 API 只提供全局数据，因此“仅当前对话”时它的数字仍是全局。`),
+          h('div', { className: 'sd-note' }, h(Icon, { name: 'info' }), h('span', null, '缓存命中率约 99% 是 DeepSeek 平台缓存体系的能力；不计入任一插件的节省，也不从总开支中再次扣除。'))),
+        h(Card, null,
+          h('div', { className: 'sd-card-head' }, h('h2', null, '怎么读这张表'), h(Pill, null, '公平比较')),
+          h('ul', { className: 'sd-points' },
+            h('li', null, '工具输出压缩：Token Saver 用更少字节重放同样的工具结果；适合重复请求。'),
+            h('li', null, '历史档案压缩：Super DSH 用目录 + 摘要替代整段历史；适合长会话、跨会话。'),
+            h('li', null, '不要把 Token Saver 的“含回放节省”与 Super DSH 的“单次读取节省”直接相加；它们回答的是不同问题。'),
+            h('li', null, '真正的账单以下方 API 安全页为准；缓存折扣单列。'))))
+    }
+
     function SettingsTab(props) {
       const data = props.data
       const refresh = props.refresh
@@ -699,6 +806,8 @@ window.__ModuleLoader__.load({
         setBusy('')
       }
       const auto = data?.autoTune || {}
+      const scope = props.scope || 'current'
+      const setScope = props.setScope || (() => {})
       const install = async () => {
         if (!confirm('将通过 winget 安装/升级 PowerShell 7。这会修改系统软件，可能需要管理员确认。继续？')) return
         setBusy('install')
@@ -711,6 +820,12 @@ window.__ModuleLoader__.load({
         setBusy('')
       }
       return h('div', { className: 'sd-stack' },
+        h(Card, null,
+          h('div', { className: 'sd-card-head' }, h('h2', null, '数据显示范围'), h(Pill, { tone: scope === 'current' ? 'good' : '' }, scope === 'current' ? '跟随当前对话' : '全部对话')),
+          h('p', { className: 'sd-dim' }, '切换对话时默认只显示当前这次对话的费用、Token、档案和对比。选择“全部对话”后，总览、API 安全与对比展示整机所有会话的汇总。'),
+          h('div', { className: 'sd-segment' },
+            h('button', { className: scope === 'current' ? 'active' : '', onClick: () => setScope('current') }, '仅当前对话'),
+            h('button', { className: scope === 'all' ? 'active' : '', onClick: () => setScope('all') }, '全部对话'))),
         h(Card, { className: 'sd-important' },
           h('div', { className: 'sd-card-head' },
             h('div', null,
@@ -719,7 +834,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'sd-inline' },
               h(Pill, { tone: data?.settings?.autoTune ? 'good' : '' }, data?.settings?.autoTune ? '自动生效' : '已关闭'),
               h(Pill, null, auto.applied ? '已应用' : '待应用'))),
-          h('p', { className: 'sd-dim' }, '根据本机 CPU / 内存 / 磁盘、DSH 当前模型上下文、会话规模与缓存命中，自动选择：是否索引、章节大小、采样上限、调用次数、每日预算、索引模型和低推理强度。目标是让“省下的读取 Token”大于“索引成本”。'),
+          h('p', { className: 'sd-dim' }, '根据本机 CPU / 内存 / 磁盘、DSH 当前模型上下文、会话规模与缓存命中，自动选择：是否索引、章节大小、采样上限、调用次数、索引模型和低推理强度。目标是让“省下的读取 Token”大于“索引成本”。'),
           h('div', { className: 'sd-setting-row' },
             h('div', null,
               h('div', { className: 'sd-setting-title' }, '自动为本机调优'),
@@ -800,15 +915,26 @@ window.__ModuleLoader__.load({
 
     function ConsoleBody(props) {
       const [tab, setTab] = useState('overview')
+      const currentSessionId = useCurrentSessionId(props)
       const [selected, setSelected] = useState('')
+      const [scope, setScopeState] = useState(() => {
+        try { return localStorage.getItem('super-dsh.scope') === 'all' ? 'all' : 'current' } catch { return 'current' }
+      })
       const [currency, setCurrency] = useState(DISPLAY.currency)
-      const [data, error, refresh] = useDashboard(selected, 5000)
+      const [data, error, refresh] = useDashboard(selected, scope, 5000)
+      useEffect(() => {
+        if (currentSessionId && (scope === 'current' || !selected)) setSelected(currentSessionId)
+      }, [currentSessionId, scope, selected])
       useEffect(() => {
         if (!selected && data?.sessions?.length) setSelected(data.sessions[0].id)
       }, [data, selected])
       useEffect(() => {
         DISPLAY.rate = Number(data?.settings?.usdCnyRate) || 7.1
       }, [data?.settings?.usdCnyRate])
+      const setScope = (next) => {
+        setScopeState(next)
+        try { localStorage.setItem('super-dsh.scope', next) } catch {}
+      }
       const toggleCurrency = () => {
         const next = currency === 'USD' ? 'CNY' : 'USD'
         DISPLAY.currency = next
@@ -837,14 +963,15 @@ window.__ModuleLoader__.load({
           data && tab === 'context' ? h(ContextTab, { data, selected, setSelected, refresh }) : null,
           data && tab === 'agent' ? h(AgentTab, { data, refresh }) : null,
           data && tab === 'security' ? h(SecurityTab, { data, refresh }) : null,
-          data && tab === 'settings' ? h(SettingsTab, { data, refresh }) : null,
+          data && tab === 'compare' ? h(CompareTab, { data }) : null,
+          data && tab === 'settings' ? h(SettingsTab, { data, refresh, scope, setScope }) : null,
           data && tab === 'about' ? h(AboutTab) : null),
         h('footer', { className: 'sd-console-foot' },
           h('span', null, 'Super DSH · 本地优先 · 档案可回查'),
           h('span', { className: 'sd-dim' }, 'TRYING 系列 · TRY MORE INTERESTING')))
     }
 
-    function ConsoleHost() {
+    function ConsoleHost(props) {
       const [open] = useBusOpen()
       useEffect(() => {
         if (!open) return
@@ -854,15 +981,16 @@ window.__ModuleLoader__.load({
       }, [open])
       if (!open) return null
       return h('div', { className: 'sd-overlay', role: 'presentation', onMouseDown: (event) => { if (event.target === event.currentTarget) bus.set(false) } },
-        h('div', { className: 'sd-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Super DSH 控制台' }, h(ConsoleBody)))
+        h('div', { className: 'sd-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Super DSH 控制台' }, h(ConsoleBody, props)))
     }
 
-    function SettingsSection() {
-      return h('div', { className: 'sd-embedded' }, h(ConsoleBody))
+    function SettingsSection(props) {
+      return h('div', { className: 'sd-embedded' }, h(ConsoleBody, props))
     }
 
-    function ComposerStrip() {
-      const [data] = useDashboard('', 20000)
+    function ComposerStrip(props) {
+      const currentSessionId = useCurrentSessionId(props)
+      const [data] = useDashboard(currentSessionId, 'current', 20000)
       const today = data?.usage?.today || {}
       const status = data?.powerShell
       const chapters = (data?.indexes || []).reduce((sum, item) => sum + (item.chapters || 0), 0)
@@ -930,6 +1058,17 @@ window.__ModuleLoader__.load({
 .sd-reasons{max-height:180px;overflow:auto;font-size:11px;gap:3px}
 .sd-price-table td{max-width:360px}
 .sd-price-table td:nth-child(n+2){text-align:right}
+.sd-segment{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);border-radius:8px}
+.sd-segment button{border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;padding:5px 10px;border-radius:6px;cursor:pointer}
+.sd-segment button.active{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-primary-inverted,#fff);font-weight:650}
+.sd-compare-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.sd-compare-col{border:1px solid var(--dsw-alias-border-l1);border-radius:11px;background:var(--dsw-alias-bg-layer-2);padding:14px}
+.sd-compare-big{font-size:40px;font-weight:800;line-height:1.1;color:#f26522;margin:4px 0}
+.sd-verdict{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1)}
+.sd-verdict>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.sd-verdict-label{font-size:9px;letter-spacing:.04em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary)}
+.sd-verdict b{font-size:12px;color:var(--dsw-alias-label-primary)}
+.sd-small{font-size:10.5px;line-height:1.6}
 .sd-kpi{border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-2);padding:12px 13px;min-width:0}
 .sd-kpi.accent{border-color:color-mix(in sr,#f26522 35%,var(--dsw-alias-border-l1));background:linear-gradient(140deg,color-mix(in sr,#f26522 7%,var(--dsw-alias-bg-layer-2)),var(--dsw-alias-bg-layer-2))}
 .sd-kpi-label{font-size:10.5px;color:var(--dsw-alias-label-tertiary);letter-spacing:.02em}
@@ -1049,7 +1188,7 @@ window.__ModuleLoader__.load({
 .sd-loading{padding:50px 20px;text-align:center;color:var(--dsw-alias-label-secondary)}
 .sd-important{border-color:color-mix(in sr,var(--dsw-alias-state-warn-primary) 38%,var(--dsw-alias-border-l1))}
 .sd-inline{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-@media (max-width:900px){.sd-kpis,.sd-kpis-three{grid-template-columns:1fr 1fr}.sd-two-col{grid-template-columns:1fr}.sd-keypoints{grid-template-columns:1fr}.sd-session-picker{grid-template-columns:1fr}.sd-hero-side{display:none}.sd-donate-grid{grid-template-columns:1fr}.sd-qr{width:150px;height:150px}.sd-dialog{height:94vh;width:98vw}.sd-console-body{padding:14px}.sd-head-brand{min-width:0}.sd-head-sub{display:none}.sd-toc-meta{display:none}}
+@media (max-width:900px){.sd-kpis,.sd-kpis-three{grid-template-columns:1fr 1fr}.sd-compare-grid{grid-template-columns:1fr}.sd-verdict{grid-template-columns:1fr}.sd-two-col{grid-template-columns:1fr}.sd-keypoints{grid-template-columns:1fr}.sd-session-picker{grid-template-columns:1fr}.sd-hero-side{display:none}.sd-donate-grid{grid-template-columns:1fr}.sd-qr{width:150px;height:150px}.sd-dialog{height:94vh;width:98vw}.sd-console-body{padding:14px}.sd-head-brand{min-width:0}.sd-head-sub{display:none}.sd-toc-meta{display:none}}
 `
 
     function ensureStyles() {
