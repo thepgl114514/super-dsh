@@ -13,7 +13,8 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useMemo, useRef, useState } = React
     const API = '/super-dsh/api'
 
-    const DISPLAY = { currency: 'USD', rate: 7.1 }
+    // Chinese-first default: the console is Chinese, so show RMB by default.
+    const DISPLAY = { currency: 'CNY', rate: 7.1 }
     const COPY = {
       brand: 'Super DSH',
       series: 'TRYING 系列 · TRY MORE INTERESTING',

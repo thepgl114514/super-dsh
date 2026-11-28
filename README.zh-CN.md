@@ -211,7 +211,7 @@ cost = 未缓存输入 × inputRate
      + 输出 × outputRate
 ```
 
-单位统一为 **USD / 1M tokens**。`reasoningTokens` 已包含在 output 中，不再重复加。
+价目内部统一为 **USD / 1M tokens**，界面默认 **人民币** 显示（汇率可设，USD 一键切换）。`reasoningTokens` 已包含在 output 中，不再重复加。
 
 **DeepSeek 官方价（峰/谷）**
 
@@ -234,7 +234,22 @@ cost = 未缓存输入 × inputRate
 | `kimi-k2.7-code` | $0.95 | $0.19 | $4.00 |
 | `k3-256k` | 免费 | 免费 | 免费 |
 
-完整表（含 CN 路由、context window、官方来源、K3 缓存写说明）见 [docs/PRICING.md](docs/PRICING.md)。价格表在 `lib/pricing.js` 的 `PRICE_BOOK`；可在 `Config.pricing` 覆盖：
+**OpenAI / Claude / GLM / 千问（参考价）**
+
+| 模型 | 未命中输入 | 缓存命中 | 输出 |
+|---|---:|---:|---:|
+| GPT-5.2 / 5.1 / 5 | $1.25 | $0.125 | $10.00 |
+| GPT-5 mini | $0.25 | $0.025 | $2.00 |
+| GPT-4.1 | $2.00 | $0.50 | $8.00 |
+| Claude Opus 4.5 | $15.00 | $1.50 | $75.00 |
+| Claude Sonnet 4.5 | $3.00 | $0.30 | $15.00 |
+| Claude Haiku 4.5 | $1.00 | $0.10 | $5.00 |
+| GLM-5.3 | $0.85 | $0.17 | $3.40 |
+| GLM-5.3 Flash | $0.28 | $0.056 | $1.13 |
+| Qwen3-Max | $0.85 | $0.17 | $3.40 |
+| Qwen3-Coder-Plus | $0.56 | $0.11 | $2.25 |
+
+完整表（37 条价目，含 CN 路由、context window、官方来源、缓存写说明）见 [docs/PRICING.md](docs/PRICING.md)。OpenAI / Claude / GLM / 千问为参考价，实际账单以供应商平台为准。价格表在 `lib/pricing.js` 的 `PRICE_BOOK`；可在 `Config.pricing` 覆盖：
 
 ```yaml
 pricing:

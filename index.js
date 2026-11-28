@@ -706,6 +706,7 @@ export function apply(ctx, rawConfig) {
       exactUsage: exactUsageOf(session.id),
       ledgerUsage: ledgerUsageOf(session.id),
     }))
+    const liveStats = live.dashboard()
     const current = requestedSessionId ? indexer.overview(requestedSessionId) : null
     if (current) {
       current.exactUsage = exactUsageOf(requestedSessionId)
@@ -727,7 +728,7 @@ export function apply(ctx, rawConfig) {
       version: readVersion(),
       now: Date.now(),
       dataDir,
-      live: live.dashboard(),
+      live: liveStats,
       scope: currentScope ? 'current' : 'all',
       requestedSessionId: requestedSessionId || '',
       current,
@@ -756,8 +757,8 @@ export function apply(ctx, rawConfig) {
         contextCardMode: indexer.config.contextCardMode,
         mode: settings.mode || 'auto',
         autoFast: settings.autoFast !== false,
-        liveCompress: live.dashboard().enabled,
-        liveDedupe: live.dashboard().dedupe,
+        liveCompress: liveStats.enabled,
+        liveDedupe: liveStats.dedupe,
         toolOutputPreview: indexer.config.toolOutputPreview,
         readLimit: indexer.config.readLimit,
         maxContextTokens: indexer.config.maxContextTokens,

@@ -84,6 +84,31 @@ Kimi 官方人民币价目表（K2.6）：缓存命中 ¥1.10 / 1M，未命中 �
 
 K3 系列缓存写入可能按 5min / 1h TTL 单独计费；DSH 目录当前将 `cacheWrite` 记为 0。若账单显示缓存写入费用，请在 `lib/pricing.js` 中为对应模型设置 `cacheWrite`。
 
+## 3.5 OpenAI / Claude / GLM / 千问
+
+Super DSH 1.6.0 将价目扩展到 37 条，覆盖六大模型家族。以下为 **参考价**（USD / 1M tokens），实际以供应商平台为准：
+
+| 模型 | 未命中输入 | 缓存命中 | 输出 |
+|---|---:|---:|---:|
+| GPT-5.2 / 5.1 / 5 | 1.25 | 0.125 | 10.00 |
+| GPT-5 mini | 0.25 | 0.025 | 2.00 |
+| GPT-4.1 | 2.00 | 0.50 | 8.00 |
+| Claude Opus 4.5 | 15.00 | 1.50 | 75.00 |
+| Claude Sonnet 4.5 | 3.00 | 0.30 | 15.00 |
+| Claude Haiku 4.5 | 1.00 | 0.10 | 5.00 |
+| GLM-5.3 | 0.85 | 0.17 | 3.40 |
+| GLM-5.3 Flash | 0.28 | 0.056 | 1.13 |
+| Qwen3-Max | 0.85 | 0.17 | 3.40 |
+| Qwen3-Coder-Plus | 0.56 | 0.11 | 2.25 |
+
+来源：
+- OpenAI：https://openai.com/api/pricing/
+- Anthropic：https://www.anthropic.com/pricing
+- 智谱：https://open.bigmodel.cn/pricing
+- 阿里云百炼：https://www.alibabacloud.com/help/en/model-studio/models
+
+界面默认 **中文 + 人民币**，汇率来自 `usdCnyRate`（默认 7.1），右上角可切 USD。GLM / 千问的人民币目录价按该汇率折算为 USD 后参与计算；实际账单请以平台为准。
+
 ## 4. 免费路由
 
 `our-free-model` 与 `our-free-model-region` 按 0 计费，并在界面显示“免费”。免费额度可能受上游限制；它不会让 `tokenUsage` 失真。

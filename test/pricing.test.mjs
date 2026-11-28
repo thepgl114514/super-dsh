@@ -37,6 +37,14 @@ test('legacy DeepSeek aliases and Kimi routes are priced', () => {
   assert.equal(resolvePrice('unknown', 'unknown', Date.now()), null)
 })
 
+test('OpenAI, Claude, GLM and Qwen families resolve through aliases', () => {
+  assert.equal(resolvePrice('openai', 'gpt-5.2', Date.now()).output, 10)
+  assert.equal(resolvePrice('openai-codex', 'gpt-5.2', Date.now()).output, 10)
+  assert.equal(resolvePrice('claude', 'claude-sonnet-4-5', Date.now()).input, 3)
+  assert.equal(resolvePrice('bigmodel', 'glm-5.3', Date.now()).source, 'zhipu')
+  assert.equal(resolvePrice('qwen', 'qwen3-max', Date.now()).source, 'dashscope')
+})
+
 test('price book is complete enough for console display', () => {
   const rows = priceBookRows(Date.UTC(2026, 10, 27, 2, 0, 0))
   assert.ok(rows.length >= 14)
