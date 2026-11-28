@@ -75,6 +75,8 @@ function readConfig(config) {
     indexModel: String(valueOf(config, 'indexModel', '') || ''),
     indexReasoningEffort: String(valueOf(config, 'indexReasoningEffort', 'low') || 'low'),
     contextCardMode: String(valueOf(config, 'contextCardMode', 'minimal') || 'minimal'),
+    mode: String(valueOf(config, 'mode', 'auto') || 'auto'),
+    autoFast: valueOf(config, 'autoFast', true) !== false,
     toolOutputPreview: Math.max(200, Number(valueOf(config, 'toolOutputPreview', 600)) || 600),
     readLimit: Math.max(2000, Number(valueOf(config, 'readLimit', 12000)) || 12000),
     maxContextTokens: Math.max(0, Number(valueOf(config, 'maxContextTokens', 0)) || 0),
@@ -355,6 +357,48 @@ export function apply(ctx, rawConfig) {
     '归档是派生缓存，不是会话日志本身；任何摘要都可用 `read` 回到原文核对。',
   ].join('\n')
 
+  const MODE_IDS = ['auto', 'fast', 'ppt', 'code', 'paper', 'data', 'research', 'translate', 'writing']
+
+  function modeGuidance(mode) {
+    switch (mode) {
+      case 'fast':
+        return '极速模式：先直接给出答案，最多 3 步；简单任务不要调用档案或工具，除非缺少关键信息；不要为了展示过程而展开推理。'
+      case 'ppt':
+        return 'PPT 模式：先用 3–5 行确认主题、受众、页数；再按“封面→问题→方案→证据/数据→结论”搭大纲并生成 .pptx。图表要有数据来源，页面文字要短；完成后校验页数、文字溢出和数字口径。'
+      case 'code':
+        return '代码模式：先读相关文件再改；最小改动，不重构无关代码；能运行就运行测试；最终说明改了什么、如何验证、还有什么风险。'
+      case 'paper':
+        return '论文模式：按“摘要→引言→相关工作→方法→实验/结果→讨论→参考文献”组织；只引用可验证来源，不编造数据、DOI 或结论；方法与局限要写清楚。'
+      case 'data':
+        return '数据模式：先确认口径、单位和时间范围；公式/透视/统计要可复现；输出关键校验数；不要把估算值写成实测值。'
+      case 'research':
+        return '研究模式：先检索再回答；区分事实、推断和观点；给出可点击来源；冲突来源要并列说明，不要只挑支持结论的一条。'
+      case 'translate':
+        return '翻译模式：保持原文事实、语气、术语和格式；不增删信息；专有名词首次出现可保留原文；只给译文，除非用户要求解释。'
+      case 'writing':
+        return '写作模式：先定受众与目的，再列提纲；正文具体、少套话；保留用户给定的事实与数字；完成后自检逻辑和重复。'
+      default:
+        return '简单任务（单步问答、事实查询、短文案、格式转换）直接回答，不调用工具或档案，不展开内部推理；只有需要文件、外部信息、代码修改或证据时才用工具。复杂任务才按档案分层读取。'
+    }
+  }
+
+  function isSimpleRequest(options) {
+    if (!settings.autoFast || options?.purpose) return false
+    const messages = Array.isArray(options?.messages) ? options.messages : []
+    let last = ''
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index]
+      if (message?.role !== 'user') continue
+      const blocks = Array.isArray(message.content) ? message.content : []
+      last = blocks.map((block) => typeof block?.text === 'string' ? block.text : '').join(' ').trim()
+      break
+    }
+    if (!last || last.length > 220) return false
+    if (/```|https?:\/\/|\b(file|test|build|install|download|search|ppt|paper|code|bug|error|api|json|sql|git|npm|python|debug)\b/i.test(last)) return false
+    if (/写|生成|实现|修改|分析|对比|调研|查一?下|找一?下|下载|安装|修复|测试|论文|幻灯片|表格|代码|重构|部署|为什么/.test(last)) return false
+    return true
+  }
+
   ctx.inject(['systemPrompt'], (scoped) => {
     scoped.effect(() => scoped.systemPrompt.section({
       name: 'super-dsh:protocol',
@@ -375,7 +419,7 @@ export function apply(ctx, rawConfig) {
         const dispose = target.effect(() => target.systemPrompt.context({
           name: 'super-dsh:archive',
           order: 9100,
-          text: () => indexer.contextCard(id),
+          text: () => [modeGuidance(settings.mode), indexer.contextCard(id)].filter(Boolean).join('\n\n'),
         }), `super-dsh: archive card ${id}`)
         agentDisposers.set(id, dispose)
       }
@@ -416,6 +460,19 @@ export function apply(ctx, rawConfig) {
       aux: Boolean(options?.purpose),
       input: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0,
       status: 'ok', error: '', finishKind: '', durationMs: 0,
+      mode: settings.mode || 'auto', fastPath: false,
+    }
+    const simple = isSimpleRequest(options)
+    record.fastPath = simple
+    const effort = options?.purpose ? '' : simple || settings.mode === 'fast'
+      ? 'low'
+      : settings.mode === 'paper'
+        ? 'high'
+        : settings.mode === 'ppt' || settings.mode === 'code'
+          ? 'medium'
+          : ''
+    if (effort) {
+      try { options.reasoningEffort = effort } catch {}
     }
     let closed = false
     const close = () => {
@@ -688,6 +745,8 @@ export function apply(ctx, rawConfig) {
         indexModel: indexer.config.indexModel,
         indexReasoningEffort: indexer.config.indexReasoningEffort,
         contextCardMode: indexer.config.contextCardMode,
+        mode: settings.mode || 'auto',
+        autoFast: settings.autoFast !== false,
         toolOutputPreview: indexer.config.toolOutputPreview,
         readLimit: indexer.config.readLimit,
         maxContextTokens: indexer.config.maxContextTokens,
@@ -866,6 +925,21 @@ export function apply(ctx, rawConfig) {
         } else {
           sendJson(res, 200, { ok: true, autoTune: false })
         }
+        return
+      }
+      if (action === 'setMode') {
+        const mode = String(body.mode ?? 'auto')
+        if (!MODE_IDS.includes(mode)) throw new Error(`mode must be one of: ${MODE_IDS.join(', ')}`)
+        settings.mode = mode
+        indexer.setConfig({ mode })
+        await store.write('settings.json', settings)
+        sendJson(res, 200, { ok: true, mode })
+        return
+      }
+      if (action === 'setAutoFast') {
+        settings.autoFast = Boolean(body.enabled)
+        await store.write('settings.json', settings)
+        sendJson(res, 200, { ok: true, autoFast: settings.autoFast })
         return
       }
       if (action === 'setContextCardMode') {

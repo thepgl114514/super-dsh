@@ -20,7 +20,18 @@ window.__ModuleLoader__.load({
       tagline: '超长上下文 · Super Agent · API 安全',
       tabs: [
         ['overview', '总览'], ['context', '上下文'], ['agent', 'Super Agent'],
-        ['security', 'API 安全'], ['compare', '对比'], ['settings', '设置'], ['about', '关于'],
+        ['security', 'API 安全'], ['settings', '设置'], ['about', '关于'],
+      ],
+      modes: [
+        ['auto', '自动', '跟随任务复杂度'],
+        ['fast', '极速', '简单任务直接答'],
+        ['ppt', 'PPT', '大纲→页面→校验'],
+        ['code', '代码', '读文件→最小改→测试'],
+        ['paper', '论文', '结构→引用→证据'],
+        ['data', '数据', '口径→公式→校验'],
+        ['research', '研究', '检索→来源→结论'],
+        ['translate', '翻译', '术语→语气→格式'],
+        ['writing', '写作', '提纲→正文→自检'],
       ],
       loading: '正在读取 Super DSH 数据…',
       empty: '还没有数据。',
@@ -131,27 +142,6 @@ window.__ModuleLoader__.load({
             return entry ? entry[0] : ''
           })
         : ''
-    }
-
-    function useTokenSaver(intervalMs = 5000) {
-      const [data, setData] = useState(null)
-      useEffect(() => {
-        let alive = true
-        const tick = async () => {
-          try {
-            const response = await fetch('/save-token/api/dashboard', { credentials: 'same-origin' })
-            if (!response.ok) { if (alive) setData(null); return }
-            const value = await response.json()
-            if (alive) setData(value)
-          } catch {
-            if (alive) setData(null)
-          }
-        }
-        tick()
-        const timer = setInterval(tick, intervalMs)
-        return () => { alive = false; clearInterval(timer) }
-      }, [intervalMs])
-      return data
     }
 
     function useNow(intervalMs = 30000) {
@@ -682,79 +672,36 @@ window.__ModuleLoader__.load({
       return Number(official?.amountUsd) || 0
     }
 
-    function fmtBytes(value) {
-      const n = Number(value) || 0
-      if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(2)} MB`
-      if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`
-      return `${Math.round(n)} B`
+    function ModeDock() {
+      const [open, setOpen] = useState(false)
+      const [data, error, refresh] = useDashboard('', 'all', 30000)
+      const mode = data?.settings?.mode || 'auto'
+      const current = COPY.modes.find((item) => item[0] === mode) || COPY.modes[0]
+      const choose = async (id) => {
+        setOpen(false)
+        try { await apiPost({ action: 'setMode', mode: id }); await refresh() } catch (err) { alert(String(err?.message ?? err)) }
+      }
+      return h('div', { className: 'sd-modedock' },
+        open ? h('div', { className: 'sd-mode-menu' },
+          h('div', { className: 'sd-mode-menu-head' },
+            h('div', { className: 'sd-eyebrow' }, 'SUPER DSH MODES'),
+            h('div', { className: 'sd-dim', style: { fontSize: 10 } }, '模式只改变回答路径，不改变模型能力上限')),
+          COPY.modes.map(([id, label, desc]) => h('button', {
+            key: id, className: `sd-mode-item${id === mode ? ' active' : ''}`,
+            onClick: () => choose(id), type: 'button',
+          },
+            h('span', { className: 'sd-mode-item-label' }, label),
+            h('span', { className: 'sd-mode-item-desc' }, desc),
+            id === mode ? h('span', { className: 'sd-mode-check' }, '✓') : null))) : null,
+        h('button', {
+          className: 'sd-mode-fab', type: 'button', title: '选择 Super DSH 工作模式',
+          onClick: () => setOpen((value) => !value),
+        },
+          h('span', { className: 'sd-mode-dot' }),
+          h('span', { className: 'sd-mode-name' }, current[1]),
+          h('span', { className: 'sd-mode-caret' }, open ? '×' : '⌃')),
+        error ? h('span', { className: 'sd-mode-error', title: error }, '!') : null)
     }
-
-    function CompareTab(props) {
-      const data = props.data
-      const ts = useTokenSaver()
-      const indexes = data?.indexes || []
-      const full = indexes.reduce((sum, item) => sum + (item.stats?.chars || 0), 0)
-      const archive = indexes.reduce((sum, item) => sum + (item.compression?.archiveChars || 0), 0)
-      const savedChars = Math.max(0, full - archive)
-      const dshRatio = full > 0 ? 1 - archive / full : 0
-      const dshTokens = Math.round(savedChars / 2.6)
-      const chapters = indexes.reduce((sum, item) => sum + (item.chapters || 0), 0)
-      const c = ts?.compression || {}
-      const tsBefore = Number(c.bytesBefore) || 0
-      const tsAfter = Number(c.bytesAfter) || 0
-      const tsSaved = Math.max(0, tsBefore - tsAfter)
-      const tsRatio = tsBefore > 0 ? 1 - tsAfter / tsBefore : 0
-      const tsAvoided = Number(ts?.totals?.avoidedTokens) || 0
-      const tsCalls = Number(c.count) || 0
-      const ratioWinner = dshRatio >= tsRatio ? 'Super DSH' : 'Token Saver'
-      const bytesWinner = savedChars >= tsSaved ? 'Super DSH' : 'Token Saver'
-      return h('div', { className: 'sd-stack' },
-        h(Card, { className: 'sd-important' },
-          h('div', { className: 'sd-card-head' },
-            h('div', null,
-              h('div', { className: 'sd-eyebrow' }, 'HEAD TO HEAD'),
-              h('h2', null, 'Super DSH vs Token Saver')),
-            h('div', { className: 'sd-inline' },
-              h(Pill, { tone: 'good' }, data?.scope === 'current' ? 'Super DSH：当前对话' : 'Super DSH：全部对话'),
-              h(Pill, { tone: 'warn' }, data?.scope === 'current' ? 'Token Saver：全局（其 API 无会话过滤）' : 'Token Saver：全局'))),
-          h('p', { className: 'sd-dim' }, '两者压缩的对象不同：Token Saver 主要压缩工具输出并在后续请求中反复回放；Super DSH 把整段项目历史整理成可导航档案。下面把“次数、原始体积、压缩后体积、节省量、压缩率”放在同一张表里。'),
-          h('div', { className: 'sd-compare-grid' },
-            h('div', { className: 'sd-compare-col' },
-              h('div', { className: 'sd-eyebrow' }, 'SUPER DSH'),
-              h('div', { className: 'sd-compare-big' }, `${Math.round(dshRatio * 100)}%`),
-              h('div', { className: 'sd-dim' }, '档案压缩率'),
-              h('dl', { className: 'sd-dl' },
-                h('dt', null, '压缩次数'), h('dd', null, `${chapters} 章 + ${indexes.length} 个项目`),
-                h('dt', null, '原始体积'), h('dd', null, `${fmtInt(full)} 字符`),
-                h('dt', null, '压缩后'), h('dd', null, `${fmtInt(archive)} 字符`),
-                h('dt', null, '节省'), h('dd', null, `${fmtInt(savedChars)} 字符`),
-                h('dt', null, '约合 Token'), h('dd', null, `~${fmtInt(dshTokens)}（单次读取）`))),
-            h('div', { className: 'sd-compare-col' },
-              h('div', { className: 'sd-eyebrow' }, 'TOKEN SAVER'),
-              h('div', { className: 'sd-compare-big' }, ts ? `${Math.round(tsRatio * 100)}%` : '—'),
-              h('div', { className: 'sd-dim' }, '工具输出字节压缩率'),
-              ts ? h('dl', { className: 'sd-dl' },
-                h('dt', null, '压缩次数'), h('dd', null, `${tsCalls} 次`),
-                h('dt', null, '原始体积'), h('dd', null, fmtBytes(tsBefore)),
-                h('dt', null, '压缩后'), h('dd', null, fmtBytes(tsAfter)),
-                h('dt', null, '节省'), h('dd', null, `${fmtBytes(tsSaved)} · ~${fmtInt(tsAvoided)} Token（含回放）`),
-                h('dt', null, '去重'), h('dd', null, `${c.dedupeHits || 0} 次 · ${fmtBytes(c.dedupeSavedBytes || 0)}`),
-                h('dt', null, '无损重编码'), h('dd', null, `${c.losslessEncodes || 0} 次`)) : h('div', { className: 'sd-empty' }, '未检测到 Token Saver 接口（/save-token/api/dashboard）。'))),
-          h('div', { className: 'sd-verdict' },
-            h('div', null, h('span', { className: 'sd-verdict-label' }, '压缩率赢家'), h('b', null, ratioWinner)),
-            h('div', null, h('span', { className: 'sd-verdict-label' }, '绝对节省体积赢家'), h('b', null, bytesWinner)),
-            h('div', null, h('span', { className: 'sd-verdict-label' }, '结论'), h('b', null, '不同层面的互补，不是二选一'))),
-          h('p', { className: 'sd-dim sd-small' }, `Token Saver 的 avoidedTokens 包含 ${fmtInt(ts?.compression?.replays || 0)} 次历史回放；Super DSH 的单次读取节省不乘回放次数。按“压缩率”Super DSH 更高；按“本机绝对字节”Token Saver 更多。两者叠加才是最优。Token Saver 当前 API 只提供全局数据，因此“仅当前对话”时它的数字仍是全局。`),
-          h('div', { className: 'sd-note' }, h(Icon, { name: 'info' }), h('span', null, '缓存命中率约 99% 是 DeepSeek 平台缓存体系的能力；不计入任一插件的节省，也不从总开支中再次扣除。'))),
-        h(Card, null,
-          h('div', { className: 'sd-card-head' }, h('h2', null, '怎么读这张表'), h(Pill, null, '公平比较')),
-          h('ul', { className: 'sd-points' },
-            h('li', null, '工具输出压缩：Token Saver 用更少字节重放同样的工具结果；适合重复请求。'),
-            h('li', null, '历史档案压缩：Super DSH 用目录 + 摘要替代整段历史；适合长会话、跨会话。'),
-            h('li', null, '不要把 Token Saver 的“含回放节省”与 Super DSH 的“单次读取节省”直接相加；它们回答的是不同问题。'),
-            h('li', null, '真正的账单以下方 API 安全页为准；缓存折扣单列。'))))
-    }
-
     function SettingsTab(props) {
       const data = props.data
       const refresh = props.refresh
@@ -764,13 +711,15 @@ window.__ModuleLoader__.load({
       const [outputLimit, setOutputLimit] = useState('0')
       const [concurrency, setConcurrency] = useState('0')
       const [rate, setRate] = useState('7.1')
+      const [autoFast, setAutoFast] = useState(true)
       const status = data?.powerShell || {}
       useEffect(() => {
         if (data?.settings?.maxContextTokens != null) setContextLimit(String(data.settings.maxContextTokens))
         if (data?.settings?.maxOutputTokens != null) setOutputLimit(String(data.settings.maxOutputTokens))
         if (data?.settings?.maxConcurrency != null) setConcurrency(String(data.settings.maxConcurrency))
         if (data?.settings?.usdCnyRate != null) setRate(String(data.settings.usdCnyRate))
-      }, [data?.settings?.maxContextTokens, data?.settings?.maxOutputTokens, data?.settings?.maxConcurrency, data?.settings?.usdCnyRate])
+        if (data?.settings?.autoFast != null) setAutoFast(Boolean(data.settings.autoFast))
+      }, [data?.settings?.maxContextTokens, data?.settings?.maxOutputTokens, data?.settings?.maxConcurrency, data?.settings?.usdCnyRate, data?.settings?.autoFast])
       const setAuto = async () => {
         setBusy('auto')
         try { await apiPost({ action: 'setAutoIndex', enabled: !data?.settings?.autoIndex }); await refresh() } catch (error) { alert(String(error.message || error)) }
@@ -826,6 +775,15 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sd-segment' },
             h('button', { className: scope === 'current' ? 'active' : '', onClick: () => setScope('current') }, '仅当前对话'),
             h('button', { className: scope === 'all' ? 'active' : '', onClick: () => setScope('all') }, '全部对话'))),
+        h(Card, null,
+          h('div', { className: 'sd-card-head' }, h('h2', null, '简单任务自动加速'), h(Pill, { tone: autoFast ? 'good' : '' }, autoFast ? '开启' : '关闭')),
+          h('p', { className: 'sd-dim' }, '识别到单步问答、短事实、短文案或格式转换时，自动使用低推理并提示模型直接回答；不降低输出上限，不改变复杂任务路径。'),
+          h('button', {
+            className: `sd-btn ${autoFast ? 'ghost' : 'primary'}`,
+            onClick: async () => {
+              try { await apiPost({ action: 'setAutoFast', enabled: !autoFast }); setAutoFast(!autoFast); await refresh() } catch (error) { alert(String(error?.message ?? error)) }
+            },
+          }, autoFast ? '关闭自动加速' : '开启自动加速')),
         h(Card, { className: 'sd-important' },
           h('div', { className: 'sd-card-head' },
             h('div', null,
@@ -963,7 +921,6 @@ window.__ModuleLoader__.load({
           data && tab === 'context' ? h(ContextTab, { data, selected, setSelected, refresh }) : null,
           data && tab === 'agent' ? h(AgentTab, { data, refresh }) : null,
           data && tab === 'security' ? h(SecurityTab, { data, refresh }) : null,
-          data && tab === 'compare' ? h(CompareTab, { data }) : null,
           data && tab === 'settings' ? h(SettingsTab, { data, refresh, scope, setScope }) : null,
           data && tab === 'about' ? h(AboutTab) : null),
         h('footer', { className: 'sd-console-foot' },
@@ -1016,6 +973,20 @@ window.__ModuleLoader__.load({
 .sd-strip-brand{font-weight:650;color:var(--dsw-alias-label-primary)}
 .sd-strip-sep{width:1px;height:10px;background:var(--dsw-alias-border-l1);flex:none}
 .sd-strip-ps{font-weight:600}.sd-strip-ps.ok{color:var(--dsw-alias-state-success-primary)}.sd-strip-ps.warn{color:var(--dsw-alias-state-warn-primary)}
+.sd-modedock{position:fixed;right:18px;bottom:18px;z-index:9000;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:auto}
+.sd-mode-fab{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);box-shadow:0 8px 24px rgba(0,0,0,.22);font:inherit;font-size:11.5px;font-weight:650;cursor:pointer}
+.sd-mode-fab:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.sd-mode-dot{width:7px;height:7px;border-radius:50%;background:#f26522;box-shadow:0 0 0 3px color-mix(in srgb,#f26522 18%,transparent)}
+.sd-mode-caret{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1}
+.sd-mode-menu{width:286px;padding:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-base);box-shadow:0 18px 50px rgba(0,0,0,.28)}
+.sd-mode-menu-head{padding:2px 4px 9px;border-bottom:1px solid var(--dsw-alias-border-l1);margin-bottom:7px}
+.sd-mode-item{display:grid;grid-template-columns:54px 1fr 14px;align-items:center;gap:6px;width:100%;padding:8px 6px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;text-align:left;cursor:pointer}
+.sd-mode-item:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.sd-mode-item.active{background:color-mix(in srgb,#f26522 12%,transparent);color:var(--dsw-alias-label-primary)}
+.sd-mode-item-label{font-size:11px;font-weight:700;color:var(--dsw-alias-label-primary)}
+.sd-mode-item-desc{font-size:9px;color:var(--dsw-alias-label-tertiary);line-height:1.25}
+.sd-mode-check{color:#f26522;font-weight:800;text-align:right}
+.sd-mode-error{font-size:9px;color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-bg-base);border-radius:50%;width:14px;height:14px;display:grid;place-items:center;position:absolute;right:-4px;top:-4px}
 .sd-overlay{position:fixed;inset:0;z-index:2147482000;background:var(--dsw-alias-bg-mask-1,rgba(15,17,21,.52));display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;backdrop-filter:blur(2px)}
 .sd-dialog{width:min(1080px,96vw);height:min(820px,92vh);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l2);border-radius:16px;box-shadow:0 24px 80px rgba(0,0,0,.28);overflow:hidden;display:flex;flex-direction:column}
 .sd-embedded{max-width:1080px;margin:0 auto}
@@ -1061,13 +1032,6 @@ window.__ModuleLoader__.load({
 .sd-segment{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);border-radius:8px}
 .sd-segment button{border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;padding:5px 10px;border-radius:6px;cursor:pointer}
 .sd-segment button.active{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-primary-inverted,#fff);font-weight:650}
-.sd-compare-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
-.sd-compare-col{border:1px solid var(--dsw-alias-border-l1);border-radius:11px;background:var(--dsw-alias-bg-layer-2);padding:14px}
-.sd-compare-big{font-size:40px;font-weight:800;line-height:1.1;color:#f26522;margin:4px 0}
-.sd-verdict{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1)}
-.sd-verdict>div{display:flex;flex-direction:column;gap:3px;min-width:0}
-.sd-verdict-label{font-size:9px;letter-spacing:.04em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary)}
-.sd-verdict b{font-size:12px;color:var(--dsw-alias-label-primary)}
 .sd-small{font-size:10.5px;line-height:1.6}
 .sd-kpi{border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-2);padding:12px 13px;min-width:0}
 .sd-kpi.accent{border-color:color-mix(in sr,#f26522 35%,var(--dsw-alias-border-l1));background:linear-gradient(140deg,color-mix(in sr,#f26522 7%,var(--dsw-alias-bg-layer-2)),var(--dsw-alias-bg-layer-2))}
@@ -1188,7 +1152,7 @@ window.__ModuleLoader__.load({
 .sd-loading{padding:50px 20px;text-align:center;color:var(--dsw-alias-label-secondary)}
 .sd-important{border-color:color-mix(in sr,var(--dsw-alias-state-warn-primary) 38%,var(--dsw-alias-border-l1))}
 .sd-inline{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-@media (max-width:900px){.sd-kpis,.sd-kpis-three{grid-template-columns:1fr 1fr}.sd-compare-grid{grid-template-columns:1fr}.sd-verdict{grid-template-columns:1fr}.sd-two-col{grid-template-columns:1fr}.sd-keypoints{grid-template-columns:1fr}.sd-session-picker{grid-template-columns:1fr}.sd-hero-side{display:none}.sd-donate-grid{grid-template-columns:1fr}.sd-qr{width:150px;height:150px}.sd-dialog{height:94vh;width:98vw}.sd-console-body{padding:14px}.sd-head-brand{min-width:0}.sd-head-sub{display:none}.sd-toc-meta{display:none}}
+@media (max-width:900px){.sd-kpis,.sd-kpis-three{grid-template-columns:1fr 1fr}.sd-two-col{grid-template-columns:1fr}.sd-keypoints{grid-template-columns:1fr}.sd-session-picker{grid-template-columns:1fr}.sd-hero-side{display:none}.sd-donate-grid{grid-template-columns:1fr}.sd-qr{width:150px;height:150px}.sd-dialog{height:94vh;width:98vw}.sd-console-body{padding:14px}.sd-head-brand{min-width:0}.sd-head-sub{display:none}.sd-toc-meta{display:none}}
 `
 
     function ensureStyles() {
@@ -1217,6 +1181,10 @@ window.__ModuleLoader__.load({
           name: 'shell.overlay', id: 'super-dsh-console', order: 50,
         }, ConsoleHost))
 
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay', id: 'super-dsh-mode-dock', order: 49,
+        }, ModeDock))
+
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section', id: 'super-dsh', order: 440, label: 'Super DSH',
         }, SettingsSection))
@@ -1224,3 +1192,4 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
