@@ -152,7 +152,7 @@ super_context action="link" groupId="grp-..." sessionId="session-c"
 
 - 时间、provider、model、sessionId、purpose；
 - `inputTokens`、`cacheReadTokens`、`cacheWriteTokens`、`outputTokens`、`reasoningTokens`；
-- 按官方单价计算的费用、缓存节省、耗时、结束状态（ok / error / aborted）。
+- 按官方单价计算的费用、平台缓存折扣、耗时、结束状态（ok / error / aborted）。
 
 **不记录提示词、回答、工具输出、API Key。**
 
