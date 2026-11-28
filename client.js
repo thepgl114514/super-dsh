@@ -236,6 +236,7 @@ window.__ModuleLoader__.load({
       const sessions = data?.sessions || []
       const chapters = indexes.reduce((sum, item) => sum + (item.chapters || 0), 0)
       const alerts = data?.usage?.alerts || []
+      const cache = data?.usage?.cache || {}
       const alertsCard = alerts.length > 0
         ? h(Card, { className: 'sd-alert-card' },
           h('div', { className: 'sd-card-head' },
@@ -257,10 +258,11 @@ window.__ModuleLoader__.load({
         h(Hero, { data }),
         h('div', { className: 'sd-kpis' },
           h(Kpi, {
-            label: '今日 API 估算', value: fmtMoney(today.costUsd),
+            label: '今日 API 精确', value: fmtMoney(today.costUsd),
             sub: `${today.calls || 0} 次调用 · ${fmtInt((today.input || 0) + (today.cacheRead || 0) + (today.cacheWrite || 0) + (today.output || 0))} tokens`,
             tone: (today.costUsd || 0) > 0 ? 'accent' : '',
           }),
+          h(Kpi, { label: '缓存节省', value: fmtMoney(cache.savingsUsd), sub: `命中率 ${((cache.hitRate || 0) * 100).toFixed(1)}% · 免缓存 ${fmtMoney(cache.costNoCacheUsd)}` }),
           h(Kpi, { label: '已建档会话', value: String(indexes.length), sub: `${chapters} 个章节 · 自动索引${data?.settings?.autoIndex ? '开启' : '关闭'}` }),
           h(Kpi, { label: 'Super Agent', value: String(groups.length), sub: '跨会话共享目录与摘要' }),
           h(Kpi, {
@@ -369,7 +371,8 @@ window.__ModuleLoader__.load({
               h('div', { className: 'sd-inline' },
                 h(Pill, { tone: current.degraded ? 'warn' : 'good' }, current.degraded ? '部分启发式' : 'AI 档案'),
                 h(Pill, null, `${current.stats?.chapters || toc.length} 章`),
-                h(Pill, null, `${fmtInt(current.stats?.chars || 0)} 字符`))),
+                h(Pill, null, `${fmtInt(current.stats?.chars || 0)} 字符`),
+                current.compression ? h(Pill, { tone: 'good' }, `档案压缩 ${Math.round(current.compression.ratio * 100)}%`) : null)),
             h('p', { className: 'sd-summary' }, current.project?.summary || '暂无全文摘要。'),
             current.project?.keyPoints?.length ? h('div', { className: 'sd-keypoints' }, current.project.keyPoints.map((point, index) => h('div', { className: 'sd-keypoint', key: index }, h('span', { className: 'sd-num' }, String(index + 1).padStart(2, '0')), h('span', null, point)))) : null,
             current.group ? h('div', { className: 'sd-inline sd-dim' }, h(Icon, { name: 'link' }), ' 已加入 Super Agent 关联组') : null),
@@ -508,9 +511,34 @@ window.__ModuleLoader__.load({
         h('td', { className: 'sd-dim' }, fmtTime(call.ts)),
         h('td', { className: 'sd-mono' }, `${call.provider}/${call.model}`),
         h('td', { className: 'sd-mono sd-dim' }, session),
-        h('td', null, fmtInt((call.input || 0) + (call.cacheRead || 0) + (call.cacheWrite || 0) + (call.output || 0))),
+        h('td', { className: 'sd-num-cell' }, fmtInt(call.input)),
+        h('td', { className: 'sd-num-cell sd-green' }, fmtInt(call.cacheRead)),
+        h('td', { className: 'sd-num-cell' }, fmtInt(call.output)),
         h('td', null, call.priced ? fmtMoney(call.costUsd) : h('span', { className: 'sd-dim' }, '未配置')),
         h('td', null, h(Pill, { tone: call.status === 'ok' ? 'good' : 'warn' }, call.status || 'ok')))
+    }
+
+    function fmtRate(value) {
+      const number = Number(value) || 0
+      if (number === 0) return '免费'
+      return number < 0.01 ? number.toFixed(4) : number.toFixed(2)
+    }
+
+    function PriceTable(props) {
+      const rows = props.rows || []
+      return h('div', { className: 'sd-table-wrap' }, h('table', { className: 'sd-table sd-price-table' },
+        h('thead', null, h('tr', null,
+          h('th', null, '模型'), h('th', null, '输入（未命中）'), h('th', null, '缓存命中'),
+          h('th', null, '缓存写'), h('th', null, '输出'), h('th', null, '上下文'))),
+        h('tbody', null, rows.map((row) => h('tr', { key: row.key },
+          h('td', null,
+            h('div', { className: 'sd-session-title' }, row.label),
+            h('div', { className: 'sd-dim sd-mono' }, `${row.provider}/${row.model}`)),
+          h('td', { className: 'sd-num-cell' }, `$${fmtRate(row.input)}`),
+          h('td', { className: 'sd-num-cell sd-green' }, `$${fmtRate(row.cacheRead)}`),
+          h('td', { className: 'sd-num-cell' }, row.cacheWrite ? `$${fmtRate(row.cacheWrite)}` : '—'),
+          h('td', { className: 'sd-num-cell' }, `$${fmtRate(row.output)}`),
+          h('td', { className: 'sd-dim' }, fmtInt(row.contextWindow)))))))
     }
 
     function SecurityTab(props) {
@@ -518,10 +546,14 @@ window.__ModuleLoader__.load({
       const refresh = props.refresh
       const usage = data?.usage || {}
       const today = usage.today || {}
+      const cache = usage.cache || {}
       const [amount, setAmount] = useState('')
       const [note, setNote] = useState('')
       const [busy, setBusy] = useState('')
       const official = usage.official || {}
+      const exact = data?.current?.exactUsage || usage.exact || null
+      const ledgerUsage = data?.current?.ledgerUsage || null
+      const priceTier = usage.priceNow?.tier || 'off-peak'
       useEffect(() => { if (official.amountUsd != null) setAmount(String(official.amountUsd)) }, [official.amountUsd])
       const saveOfficial = async () => {
         setBusy('official')
@@ -546,10 +578,19 @@ window.__ModuleLoader__.load({
         : null
       return h('div', { className: 'sd-stack' },
         h('div', { className: 'sd-kpis' },
-          h(Kpi, { label: '今日花费（估算）', value: fmtMoney(today.costUsd), sub: `${today.calls || 0} 次调用 · ${today.auxCalls || 0} 次辅助`, tone: 'accent' }),
-          h(Kpi, { label: '今日 Token', value: fmtInt((today.input || 0) + (today.cacheRead || 0) + (today.cacheWrite || 0) + (today.output || 0)), sub: `输入 ${fmtInt((today.input || 0) + (today.cacheRead || 0) + (today.cacheWrite || 0))} · 输出 ${fmtInt(today.output)}` }),
-          h(Kpi, { label: '近 7 天', value: fmtMoney(usage.week?.costUsd), sub: `${usage.week?.calls || 0} 次调用` }),
-          h(Kpi, { label: '近 30 天', value: fmtMoney(usage.month?.costUsd), sub: `${usage.month?.calls || 0} 次调用` })),
+          h(Kpi, { label: '今日花费（精确）', value: fmtMoney(today.costUsd), sub: `${today.calls || 0} 次调用 · ${priceTier === 'peak' ? '峰时价' : priceTier === 'off-peak' ? '谷时价' : '标准价'}`, tone: 'accent' }),
+          h(Kpi, { label: '今日 Token', value: fmtInt(today.totalTokens), sub: `未缓存 ${fmtInt(today.input)} · 缓存命中 ${fmtInt(today.cacheRead)} · 输出 ${fmtInt(today.output)}` }),
+          h(Kpi, { label: '缓存节省', value: fmtMoney(cache.savingsUsd), sub: `命中率 ${((cache.hitRate || 0) * 100).toFixed(1)}% · 免缓存成本 ${fmtMoney(cache.costNoCacheUsd)}`, tone: 'accent' }),
+          h(Kpi, { label: '7 天 / 30 天', value: fmtMoney(usage.week?.costUsd), sub: `30 天 ${fmtMoney(usage.month?.costUsd)} · ${usage.week?.calls || 0}/${usage.month?.calls || 0} 次` })),
+        exact || ledgerUsage ? h(Card, null,
+          h('div', { className: 'sd-card-head' },
+            h('h2', null, '精确用量核对 · 软件自身 tokenUsage'),
+            h(Pill, { tone: exact ? 'good' : 'warn' }, exact ? 'DSH 精确折叠' : '仅账本')),
+          h('p', { className: 'sd-dim' }, 'DSH 的 tokenUsage 投影按每条 assistant 的 provider usage 精确折叠；下方同时列出本插件 llm/stream 账本。差额包含安装前历史、其他实例或未经过本插件的调用，不等于泄露。'),
+          h('div', { className: 'sd-kpis sd-kpis-three' },
+            h(Kpi, { label: 'DSH 精确 Token', value: exact ? fmtInt((exact.uncachedInputTokens || 0) + (exact.cacheReadTokens || 0) + (exact.cacheWriteTokens || 0) + (exact.outputTokens || 0)) : '—', sub: exact ? `未缓存 ${fmtInt(exact.uncachedInputTokens)} · 命中 ${fmtInt(exact.cacheReadTokens)} · 输出 ${fmtInt(exact.outputTokens)}` : '当前会话不是 live 状态' }),
+            h(Kpi, { label: '本插件账本 Token', value: ledgerUsage ? fmtInt(ledgerUsage.totalTokens) : fmtInt(usage.exact?.ledgerTokens), sub: ledgerUsage ? `${ledgerUsage.calls} 次已观察调用` : `${usage.exact?.liveSessions || 0} 个 live 会话汇总` }),
+            h(Kpi, { label: '差额', value: fmtInt((exact ? ((exact.uncachedInputTokens || 0) + (exact.cacheReadTokens || 0) + (exact.cacheWriteTokens || 0) + (exact.outputTokens || 0)) : (usage.exact?.totalTokens || 0)) - (ledgerUsage ? ledgerUsage.totalTokens : (usage.exact?.ledgerTokens || 0))), sub: '历史 / 未观察 / 其他实例' }))) : null,
         h(Card, { className: official.gapUsd != null && official.gapUsd > 0 ? 'sd-important' : '' },
           h('div', { className: 'sd-card-head' },
             h('h2', null, '官方账单核对 · 发现未记录调用'),
@@ -574,15 +615,28 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sd-bar-fill', style: { height: `${Math.max(3, Math.round((item.calls || 0) * 100 / maxCalls))}%` } }),
           h('span', null, item.label.slice(0, 2)))))),
         h(Card, null,
-          h('div', { className: 'sd-card-head' }, h('h2', null, '调用明细'), h('span', { className: 'sd-dim' }, '最近 60 条 · 不记录提示词内容')),
+          h('div', { className: 'sd-card-head' },
+            h('h2', null, '调用明细 · 精确分桶'),
+            h('span', { className: 'sd-dim' }, '未缓存 / 缓存命中 / 输出 · 最近 80 条')),
           h('div', { className: 'sd-table-wrap' }, h('table', { className: 'sd-table' },
             h('thead', null, h('tr', null,
               h('th', null, '时间'), h('th', null, '模型'), h('th', null, '会话'),
-              h('th', null, 'Token'), h('th', null, '费用'), h('th', null, '状态'))),
+              h('th', null, '未缓存'), h('th', null, '缓存命中'), h('th', null, '输出'),
+              h('th', null, '费用'), h('th', null, '状态'))),
             h('tbody', null, (usage.recent || []).map((call, index) => h(CallRow, { key: index, call })))))),
+        h(Card, null,
+          h('div', { className: 'sd-card-head' },
+            h('h2', null, '官方价目表 · USD / 1M tokens'),
+            h('div', { className: 'sd-inline' },
+              h(Pill, { tone: priceTier === 'peak' ? 'warn' : 'good' }, priceTier === 'peak' ? '当前峰时' : priceTier === 'off-peak' ? '当前谷时（5 折）' : '标准'),
+              h('span', { className: 'sd-dim' }, '缓存命中单独计费，不按未命中价'))),
+          h(PriceTable, { rows: usage.pricing || [] }),
+          h('div', { className: 'sd-note', style: { marginTop: 10 } },
+            h(Icon, { name: 'info' }),
+            h('span', null, 'DeepSeek 峰时 01:00-04:00、06:00-10:00 UTC（周一至周五，中国法定节假日除外），谷时 5 折。价格来自 DeepSeek 官方页与 DSH pi-ai 官方目录；可在 lib/pricing.js 的 PRICE_BOOK 中维护。'))),
         h('div', { className: 'sd-note' },
           h(Icon, { name: 'info' }),
-          h('span', null, '费用是按本插件配置的单价估算，不是供应商的结算金额。默认单价在 lib/usage.js，可在插件 Config 的 pricing 中覆盖。Token 数与模型路由来自 DSH 的 llm/stream 事件。')))
+          h('span', null, '费用按 provider 返回的精确 usage 分桶计算：未缓存输入、缓存命中、缓存写入、输出分别乘对应单价；reasoning tokens 已包含在 output 中，不再重复计费。')))
     }
 
     function officialUsd(official) {
@@ -609,6 +663,22 @@ window.__ModuleLoader__.load({
         try { await apiPost({ action: 'setBudget', amountUsd: Number(budget) }); await refresh() } catch (error) { alert(String(error.message || error)) }
         setBusy('')
       }
+      const runAutoTune = async () => {
+        setBusy('autotune')
+        try { await apiPost({ action: 'autoTune' }); await refresh() } catch (error) { alert(String(error.message || error)) }
+        setBusy('')
+      }
+      const toggleAutoTune = async () => {
+        setBusy('autotune-toggle')
+        try { await apiPost({ action: 'setAutoTune', enabled: !data?.settings?.autoTune }); await refresh() } catch (error) { alert(String(error.message || error)) }
+        setBusy('')
+      }
+      const setCardMode = async (event) => {
+        setBusy('card-mode')
+        try { await apiPost({ action: 'setContextCardMode', mode: event.target.value }); await refresh() } catch (error) { alert(String(error.message || error)) }
+        setBusy('')
+      }
+      const auto = data?.autoTune || {}
       const install = async () => {
         if (!confirm('将通过 winget 安装/升级 PowerShell 7。这会修改系统软件，可能需要管理员确认。继续？')) return
         setBusy('install')
@@ -621,6 +691,32 @@ window.__ModuleLoader__.load({
         setBusy('')
       }
       return h('div', { className: 'sd-stack' },
+        h(Card, { className: 'sd-important' },
+          h('div', { className: 'sd-card-head' },
+            h('div', null,
+              h('div', { className: 'sd-eyebrow' }, 'AUTO TUNE'),
+              h('h2', null, '本机最佳省 Token 设置')),
+            h('div', { className: 'sd-inline' },
+              h(Pill, { tone: data?.settings?.autoTune ? 'good' : '' }, data?.settings?.autoTune ? '自动生效' : '已关闭'),
+              h(Pill, null, auto.applied ? '已应用' : '待应用'))),
+          h('p', { className: 'sd-dim' }, '根据本机 CPU / 内存 / 磁盘、DSH 当前模型上下文、会话规模与缓存命中，自动选择：是否索引、章节大小、采样上限、调用次数、每日预算、索引模型和低推理强度。目标是让“省下的读取 Token”大于“索引成本”。'),
+          h('div', { className: 'sd-setting-row' },
+            h('div', null,
+              h('div', { className: 'sd-setting-title' }, '自动为本机调优'),
+              h('div', { className: 'sd-dim' }, '关闭后保留你手动选择的设置；重新打开会立即重新计算。')),
+            h('button', { className: `sd-switch ${data?.settings?.autoTune ? 'on' : ''}`, onClick: toggleAutoTune, disabled: busy === 'autotune-toggle', role: 'switch', 'aria-checked': Boolean(data?.settings?.autoTune) }, h('span'))),
+          h('div', { className: 'sd-form-row' },
+            h('button', { className: 'sd-btn primary', onClick: runAutoTune, disabled: busy === 'autotune' }, busy === 'autotune' ? '计算中…' : '立即重新计算并应用'),
+            h('select', { className: 'sd-select', value: data?.settings?.contextCardMode || 'minimal', onChange: setCardMode, disabled: busy === 'card-mode' },
+              h('option', { value: 'minimal' }, '档案卡：固定最小（最省缓存）'),
+              h('option', { value: 'summary' }, '档案卡：注入摘要（更主动）'),
+              h('option', { value: 'off' }, '档案卡：关闭（完全按需）'))),
+          h('ul', { className: 'sd-points sd-reasons' }, (auto.reasons || []).map((reason, index) => h('li', { key: index }, reason))),
+          h('dl', { className: 'sd-dl' },
+            h('dt', null, '索引模型'), h('dd', { className: 'sd-mono' }, data?.settings?.indexModel || '跟随当前默认模型'),
+            h('dt', null, '推理强度'), h('dd', null, data?.settings?.indexReasoningEffort || 'low'),
+            h('dt', null, '单次最多 AI 调用'), h('dd', null, String(data?.settings?.maxChapterCalls ?? '—')),
+            h('dt', null, 'read 默认上限'), h('dd', null, `${fmtInt(data?.settings?.readLimit)} 字符`))),
         h(Card, null,
           h('div', { className: 'sd-card-head' }, h('h2', null, '上下文索引'), h(Pill, { tone: data?.settings?.autoIndex ? 'good' : '' }, data?.settings?.autoIndex ? '自动' : '手动')),
           h('div', { className: 'sd-setting-row' },
@@ -789,7 +885,12 @@ window.__ModuleLoader__.load({
 .sd-hero-side{text-align:right;flex:none;z-index:1}
 .sd-version{font-size:11px;color:var(--dsw-alias-label-tertiary);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
 .sd-hero-quote{margin-top:8px;font-size:11px;color:var(--dsw-alias-label-tertiary);line-height:1.7}
-.sd-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.sd-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:10px}
+.sd-kpis-three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.sd-num-cell{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.sd-reasons{max-height:180px;overflow:auto;font-size:11px;gap:3px}
+.sd-price-table td{max-width:360px}
+.sd-price-table td:nth-child(n+2){text-align:right}
 .sd-kpi{border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-2);padding:12px 13px;min-width:0}
 .sd-kpi.accent{border-color:color-mix(in sr,#f26522 35%,var(--dsw-alias-border-l1));background:linear-gradient(140deg,color-mix(in sr,#f26522 7%,var(--dsw-alias-bg-layer-2)),var(--dsw-alias-bg-layer-2))}
 .sd-kpi-label{font-size:10.5px;color:var(--dsw-alias-label-tertiary);letter-spacing:.02em}
@@ -909,7 +1010,7 @@ window.__ModuleLoader__.load({
 .sd-loading{padding:50px 20px;text-align:center;color:var(--dsw-alias-label-secondary)}
 .sd-important{border-color:color-mix(in sr,var(--dsw-alias-state-warn-primary) 38%,var(--dsw-alias-border-l1))}
 .sd-inline{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-@media (max-width:900px){.sd-kpis{grid-template-columns:1fr 1fr}.sd-two-col{grid-template-columns:1fr}.sd-keypoints{grid-template-columns:1fr}.sd-session-picker{grid-template-columns:1fr}.sd-hero-side{display:none}.sd-donate-grid{grid-template-columns:1fr}.sd-qr{width:150px;height:150px}.sd-dialog{height:94vh;width:98vw}.sd-console-body{padding:14px}.sd-head-brand{min-width:0}.sd-head-sub{display:none}.sd-toc-meta{display:none}}
+@media (max-width:900px){.sd-kpis,.sd-kpis-three{grid-template-columns:1fr 1fr}.sd-two-col{grid-template-columns:1fr}.sd-keypoints{grid-template-columns:1fr}.sd-session-picker{grid-template-columns:1fr}.sd-hero-side{display:none}.sd-donate-grid{grid-template-columns:1fr}.sd-qr{width:150px;height:150px}.sd-dialog{height:94vh;width:98vw}.sd-console-body{padding:14px}.sd-head-brand{min-width:0}.sd-head-sub{display:none}.sd-toc-meta{display:none}}
 `
 
     function ensureStyles() {

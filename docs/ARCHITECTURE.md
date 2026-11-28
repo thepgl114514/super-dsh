@@ -78,7 +78,9 @@ Hardening:
 - Quotes must be exact substrings of the chapter text.
 - Any failure produces a heuristic summary and `degraded: true`.
 - Daily budget and `maxChapterCalls` (default 6) bound cost.
-- Tool output larger than 700 characters is reduced to a 420-character preview; errors keep 1.8k. Exact output is still available through `read`.
+- Index calls use the lowest supported reasoning effort; this cuts reasoning tokens without changing the archive schema.
+- Tool output larger than `toolOutputPreview` (default 600, auto-tune 400) is reduced to a preview; errors keep 1.8k. Exact output is still available through `read`.
+- The archive card is a fixed, tiny pointer by default (`contextCardMode: minimal`), so it does not rewrite the prompt prefix and invalidate provider cache.
 
 ## 6. Incremental indexing
 
@@ -125,6 +127,14 @@ A global `systemPrompt.section` at order `9200` explains the five-layer reading 
 ## 9. API usage ledger
 
 `ctx.on('llm/stream')` wraps every model call. It sees `options.sessionId`, `provider`, `model`, `purpose`, and every `usage` chunk. It records only counts, route, timing, and status — never prompts or outputs.
+
+The four usage buckets are kept separate (`input`, `cacheRead`, `cacheWrite`, `output`), because providers bill cache hits at a different rate. `reasoningTokens` is a subset of output and is never added twice. `lib/pricing.js` resolves the official rate at the call timestamp, including DeepSeek's peak/off-peak schedule. The ledger also derives `cacheSavingsUsd` by repricing all prompt tokens at the miss rate and comparing.
+
+The `tokenUsage` projection from `ctx.sessionProjections.stateOf(session, 'tokenUsage')` is the DSH-side exact fold. The dashboard shows it beside the plugin ledger; the delta is labeled as pre-install / other-instance / unobserved, not as a leak.
+
+## 9a. Auto-tune
+
+`lib/autotune.js` reads CPU, RAM, disk, DSH model routes/context windows, session sizes, and cache hit rate, then chooses indexing and read settings. `index.js` applies the recommendation after startup when `autoTune` is enabled and the hardware/model/session-size fingerprint changed. It is deliberately conservative for short histories: indexing costs tokens, so it stays off until repeated archive reads can repay that cost. Indexing stays on the verified current route by default; a nominally free route is not selected just because its catalog price is zero, because a missing/expired credential would produce AUTH failures and force heuristic archives.
 
 `usage.json`:
 

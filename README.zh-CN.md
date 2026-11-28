@@ -106,7 +106,7 @@ action="search" query="Cloudflare"      # 全档案 + 原文搜索
 - 只重新摘要 hash 变化的章节；
 - 每轮最多 `maxChapterCalls`（默认 8）次 AI 调用，超出部分用启发式；
 - 每日预算 `dailyBudgetUsd` 用完后暂停 AI，仅做启发式；
-- 运行时代码会在每个 Agent 的 system prompt 里注入一张很短的档案卡（全文摘要前 720 字 + 目录），让模型无需先问“有没有档案”。
+- 默认只注入一句固定的“档案可用”指针，不把摘要塞进每轮请求；这样不会因档案更新而改写 prompt 前缀、破坏缓存。需要摘要时由模型调用 `overview`。喜欢自动摘要可把 `contextCardMode` 改为 `summary`。
 
 ---
 
@@ -152,39 +152,62 @@ super_context action="link" groupId="grp-..." sessionId="session-c"
 
 - 时间、provider、model、sessionId、purpose；
 - `inputTokens`、`cacheReadTokens`、`cacheWriteTokens`、`outputTokens`、`reasoningTokens`；
-- 估算费用、耗时、结束状态（ok / error / aborted）。
+- 按官方单价计算的费用、缓存节省、耗时、结束状态（ok / error / aborted）。
 
 **不记录提示词、回答、工具输出、API Key。**
 
-### 5.2 费用怎么估
+### 5.2 费用怎么算（精确分桶）
 
-按每百万 Token 的单价表计算：
+DSH 的 provider usage 已经给出四个精确桶，Super DSH 不再用字符数猜：
 
 ```text
-cost = 未缓存输入 × input
-     + 缓存读取 × cacheRead
-     + 缓存写入 × cacheWrite
-     + 输出 × output
+cost = 未缓存输入 × inputRate
+     + 缓存命中 × cacheReadRate
+     + 缓存写入 × cacheWriteRate
+     + 输出 × outputRate
 ```
 
-默认表在 `lib/usage.js`，覆盖 DeepSeek 与常见 Kimi 路由。可在插件 `Config.pricing` 中覆盖：
+单位统一为 **USD / 1M tokens**。`reasoningTokens` 已包含在 output 中，不再重复加。
+
+**DeepSeek 官方价（峰/谷）**
+
+| 模型 | 未命中输入 | 缓存命中 | 输出 | 缓存写 |
+|---|---:|---:|---:|---:|
+| `deepseek-flash` 峰时 | $0.30 | $0.006 | $1.20 | $0 |
+| `deepseek-flash` 谷时 | $0.15 | $0.003 | $0.60 | $0 |
+| `deepseek-v4-pro` 峰时 | $1.32 | $0.044 | $3.96 | $0 |
+| `deepseek-v4-pro` 谷时 | $0.66 | $0.022 | $1.98 | $0 |
+
+峰时：`01:00–04:00`、`06:00–10:00` UTC，周一至周五，中国法定节假日除外；其余时间谷时 5 折。
+
+**Kimi / Moonshot 主要路由**
+
+| 模型 | 未命中输入 | 缓存命中 | 输出 |
+|---|---:|---:|---:|
+| `kimi-k3` | $3.00 | $0.30 | $15.00 |
+| `kimi-for-coding` | $0.95 | $0.19 | $4.00 |
+| `kimi-k2.6` | $0.95 | $0.16 | $4.00 |
+| `kimi-k2.7-code` | $0.95 | $0.19 | $4.00 |
+| `k3-256k` | 免费 | 免费 | 免费 |
+
+完整表（含 CN 路由、context window、官方来源、K3 缓存写说明）见 [docs/PRICING.md](docs/PRICING.md)。价格表在 `lib/pricing.js` 的 `PRICE_BOOK`；可在 `Config.pricing` 覆盖：
 
 ```yaml
 pricing:
   deepseek-official/deepseek-flash:
-    input: 0.28
-    cacheRead: 0.028
-    cacheWrite: 0.28
-    output: 0.42
+    input: 0.30
+    cacheRead: 0.006
+    cacheWrite: 0
+    output: 1.20
 ```
 
-> 这是**估算**，不是供应商结算金额。单价变化请自行更新。
+> 这是按 provider 精确 usage 与官方公开价计算的金额；实际发票仍可能受税费、四舍五入、节假日和供应商调价影响。
 
 ### 5.3 告警
 
 | 告警 | 触发 |
 |---|---|
-| `daily-budget` | 今日估算达到 `dailyBudgetUsd` |
+| `daily-budget` | 今日精确费用达到 `dailyBudgetUsd` |
 | `hourly-burst` | 最近 1 小时调用 ≥ `hourlyCallWarning` |
 | `minute-burst` | 最近 1 分钟调用 ≥ `minuteCallWarning` |
 | `unattributed` | 有调用没有 `sessionId` 且不是辅助调用 |
@@ -202,6 +225,20 @@ pricing:
 - 供应商价格调整（本地单价表过时）。
 
 控制台「API 安全 → 官方账单核对」填入官方今日消费，即可计算差额并触发 `official-gap`。**若差额无法解释，请立即在供应商控制台轮换 API Key。**
+
+### 5.5 自动为本机省 Token
+
+控制台 → **设置 → 本机最佳省 Token 设置**：
+
+- 读取 CPU、内存、磁盘、DSH 当前模型上下文、会话规模、缓存命中率；
+- 自动选择是否开启索引、章节大小、单会话采样上限、单次 AI 调用次数、每日预算；
+- 索引模型优先沿用已验证的当前路由，避免切到无凭据/已过期的“免费”路由；
+- 索引调用使用 `reasoningEffort=low`；
+- 档案卡默认使用固定最小提示，避免每次改写前缀导致缓存失效；
+- `read` 默认只返回 12k 字符，避免一次拉回整章；
+- 短会话自动关闭索引，避免“为了省 Token 先花 Token”。
+
+自动调优在首次启动后运行，指纹变化（硬件/模型/会话规模档位）时重新计算；关闭自动调优后保留手动设置。每次结果会显示理由，可随时重新计算。
 
 ---
 
@@ -315,10 +352,16 @@ super-dsh/
 | `minuteCallWarning` | `20` | 每分钟调用告警 |
 | `maxGroupMembers` | `10` | Super Agent 成员上限 |
 | `indexModel` | `''` | 索引模型；空 = 跟随当前默认模型 |
+| `indexReasoningEffort` | `low` | 索引调用推理强度 |
+| `contextCardMode` | `minimal` | `off` / `minimal` / `summary`；默认固定最小卡，保护缓存 |
+| `toolOutputPreview` | `600` | 档案里普通工具输出预览字符数 |
+| `readLimit` | `12000` | `read` 默认返回字符上限 |
+| `autoTune` | `true` | 首次启动后自动选择本机最佳设置 |
 | `pwshPath` | `''` | 显式 pwsh 路径；空 = 自动检测 |
 | `pricing` | `{}` | 覆盖默认单价表 |
+| `deepseekHolidays` | `[]` | DeepSeek 峰谷计价的中国法定节假日日期 |
 
-运行时开关（自动索引、预算）也可在控制台修改，写入 `settings.json`，重启后保留。
+运行时开关（自动索引、预算、自动调优、档案卡模式）也可在控制台修改，写入 `settings.json`，重启后保留。自动调优会写入 `autoTuneFingerprint`、`autoTuneReasons`、`hardware` 等诊断字段。
 
 ---
 
@@ -331,7 +374,7 @@ super-dsh/
 | `overview` | 全文摘要 + 关键点 + 目录 + 顶部命令 |
 | `toc` | 章节列表 |
 | `chapter` | 单章摘要、关键点、命令、回答 |
-| `read` | 按 seq/query 读取逐字原文，支持 offset/limit |
+| `read` | 按 seq/query 读取逐字原文，支持 offset/limit，默认 12k 字符 |
 | `search` | 同时搜档案与原文 |
 | `refresh` | 建立/重建档案（调用 AI） |
 | `status` | 版本、会话数、档案数、PowerShell 状态、用量摘要 |
@@ -347,7 +390,7 @@ super-dsh/
 ## 11. 已知限制
 
 - **摘要是有损的**：AI 可能漏掉细节；关键证据请 `read` 原文。
-- **费用是估算**：不是供应商账单；单价需自行维护。
+- **费用按精确 usage + 官方公开价计算**：仍不是供应商发票；税费、四舍五入、节假日和调价可能造成差异，单价表需维护。
 - **只看见 DSH 调用**：本插件无法读取供应商控制台或其他设备的调用；官方账单核对是人工输入。
 - **超长会话会采样**：默认最多索引 700k 字符；超过后中段采样，但原文仍完整。
 - **Super Agent 不是子代理运行时**：它共享档案与目录，不自动创建新的 DSH Agent；需要新建子代理时仍用 DSH 的 `subagent`。
@@ -374,7 +417,9 @@ lib/core.js           纯函数：抽取、切章、规范化、费用
 lib/indexer.js        档案引擎：AI/启发式摘要、增量缓存、Super Agent
 lib/source.js         Session 读取（live + persistence）
 lib/store.js          原子 JSON 存储
-lib/usage.js          API 账本与告警
+lib/pricing.js        官方价目表（峰谷/缓存/完整模型）
+lib/autotune.js       本机/DSH 自动调优
+lib/usage.js          API 账本、精确费用与告警
 lib/powershell.js     PowerShell 7 检测/安装
 docs/                 架构、隐私、安全
 test/                 Node 原生测试

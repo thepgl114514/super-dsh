@@ -23,6 +23,7 @@ import { UsageLedger } from './lib/usage.js'
 import { ContextIndexer } from './lib/indexer.js'
 import { detectPowerShell, ensureRuntimeOnPath, installPowerShell } from './lib/powershell.js'
 import { clip, oneLine } from './lib/core.js'
+import { collectModelRoutes, hardwareFacts, recommendSettings } from './lib/autotune.js'
 
 export const name = 'super-dsh'
 
@@ -66,15 +67,23 @@ function readConfig(config) {
     autoIndexMinNewChars: Number(valueOf(config, 'autoIndexMinNewChars', 1800)) || 1800,
     chapterChars: Math.max(4000, Number(valueOf(config, 'chapterChars', 26000)) || 26000),
     maxSessionChars: Math.max(20000, Number(valueOf(config, 'maxSessionChars', 700000)) || 700000),
-    maxChapterCalls: Math.max(1, Number(valueOf(config, 'maxChapterCalls', 8)) || 8),
+    maxChapterCalls: Math.max(1, Number(valueOf(config, 'maxChapterCalls', 6)) || 6),
     dailyBudgetUsd: Math.max(0, Number(valueOf(config, 'dailyBudgetUsd', 2)) || 0),
     officialGapWarningUsd: Math.max(0, Number(valueOf(config, 'officialGapWarningUsd', 0.5)) || 0),
     hourlyCallWarning: Math.max(1, Number(valueOf(config, 'hourlyCallWarning', 120)) || 120),
     minuteCallWarning: Math.max(1, Number(valueOf(config, 'minuteCallWarning', 20)) || 20),
     maxGroupMembers: Math.max(2, Number(valueOf(config, 'maxGroupMembers', 10)) || 10),
     indexModel: String(valueOf(config, 'indexModel', '') || ''),
+    indexReasoningEffort: String(valueOf(config, 'indexReasoningEffort', 'low') || 'low'),
+    contextCardMode: String(valueOf(config, 'contextCardMode', 'minimal') || 'minimal'),
+    toolOutputPreview: Math.max(200, Number(valueOf(config, 'toolOutputPreview', 600)) || 600),
+    readLimit: Math.max(2000, Number(valueOf(config, 'readLimit', 12000)) || 12000),
+    autoTune: valueOf(config, 'autoTune', true) !== false,
     pwshPath: String(valueOf(config, 'pwshPath', '') || ''),
     pricing: valueOf(config, 'pricing', {}) || {},
+    deepseekHolidays: Array.isArray(valueOf(config, 'deepseekHolidays', []))
+      ? valueOf(config, 'deepseekHolidays', [])
+      : [],
   }
 }
 
@@ -161,6 +170,7 @@ export function apply(ctx, rawConfig) {
   const cfg = readConfig(rawConfig)
   const savedSettings = store.readSync('settings.json', {}) ?? {}
   const initialConfig = { ...cfg, ...savedSettings }
+  let settings = { ...initialConfig }
   const source = new SessionSource(ctx, logger)
   const ledger = new UsageLedger(store, { config: initialConfig, logger })
   const indexer = new ContextIndexer({
@@ -199,13 +209,131 @@ export function apply(ctx, rawConfig) {
     await store.ensure()
     await ledger.load()
     await indexer.load()
-    // Persisted toggles are owner-controlled and applied after the schema values.
-    if (typeof savedSettings.autoIndex === 'boolean') indexer.setConfig({ autoIndex: savedSettings.autoIndex })
+    indexer.setConfig(settings)
+    ledger.setConfig(settings)
     logger.info?.(`super-dsh: data ${dataDir}`)
   })().catch((error) => {
     readyError = String(error?.message ?? error)
     logger.error?.(`super-dsh: initialization failed: ${readyError}`)
   })
+
+  // -------------------------------------------------------------------------
+  // Exact DSH usage + auto-tune
+  // -------------------------------------------------------------------------
+  function exactUsageOf(sessionId) {
+    const session = ctx.get?.('sessions')?.get?.(String(sessionId))
+    if (!session) return null
+    try {
+      const value = ctx.get?.('sessionProjections')?.stateOf?.(session, 'tokenUsage')
+      return value?.totals ? { ...value.totals, source: 'dsh-token-meter' } : null
+    } catch {
+      return null
+    }
+  }
+
+  function ledgerUsageOf(sessionId) {
+    const id = String(sessionId)
+    const calls = ledger.state.calls.filter((call) => call.sessionId === id)
+    const totals = {
+      calls: calls.length,
+      input: 0, cacheRead: 0, cacheWrite: 0, output: 0, totalTokens: 0,
+      costUsd: 0, cacheSavingsUsd: 0, source: 'super-dsh-ledger',
+    }
+    for (const call of calls) {
+      totals.input += Number(call.input) || 0
+      totals.cacheRead += Number(call.cacheRead) || 0
+      totals.cacheWrite += Number(call.cacheWrite) || 0
+      totals.output += Number(call.output) || 0
+      totals.totalTokens += Number(call.totalTokens) || 0
+      totals.costUsd += Number(call.costUsd) || 0
+      totals.cacheSavingsUsd += Number(call.cacheSavingsUsd) || 0
+    }
+    return totals
+  }
+
+  function exactAggregate(sessions) {
+    const totals = {
+      liveSessions: 0, uncachedInputTokens: 0, cacheReadTokens: 0,
+      cacheWriteTokens: 0, outputTokens: 0, totalTokens: 0,
+      ledgerTokens: 0, ledgerCostUsd: 0,
+    }
+    for (const session of sessions) {
+      const exact = session.exactUsage
+      if (exact) {
+        totals.liveSessions += 1
+        totals.uncachedInputTokens += Number(exact.uncachedInputTokens) || 0
+        totals.cacheReadTokens += Number(exact.cacheReadTokens) || 0
+        totals.cacheWriteTokens += Number(exact.cacheWriteTokens) || 0
+        totals.outputTokens += Number(exact.outputTokens) || 0
+      }
+      const ledgerUsage = session.ledgerUsage
+      if (ledgerUsage) {
+        totals.ledgerTokens += Number(ledgerUsage.totalTokens) || 0
+        totals.ledgerCostUsd += Number(ledgerUsage.costUsd) || 0
+      }
+    }
+    totals.totalTokens = totals.uncachedInputTokens + totals.cacheReadTokens + totals.cacheWriteTokens + totals.outputTokens
+    totals.deltaTokens = totals.totalTokens - totals.ledgerTokens
+    totals.note = 'DSH tokenUsage 是会话日志的精确折叠；本插件账本只覆盖插件启用后的调用。delta 含安装前历史与未经过本插件的调用，不等于泄露。'
+    return totals
+  }
+
+  let autoTuneState = {
+    applied: Boolean(settings.autoTuneFingerprint),
+    autoTune: settings.autoTune !== false,
+    at: Number(settings.autoTuneAt) || 0,
+    fingerprint: String(settings.autoTuneFingerprint ?? ''),
+    reasons: Array.isArray(settings.autoTuneReasons) ? settings.autoTuneReasons : [],
+    hardware: settings.hardware ?? null,
+  }
+
+  async function applyAutoTune(force = false) {
+    await ready
+    if (readyError) throw new Error(readyError)
+    if (!force && settings.autoTune === false) {
+      return { ok: true, skipped: true, reason: 'auto-tune disabled', state: autoTuneState }
+    }
+    const selection = ctx.get?.('agentDefaultModel')?.currentSelection?.() ?? {}
+    const routes = await collectModelRoutes(ctx)
+    const sessions = await source.list()
+    const usage = ledger.dashboard()
+    const recommendation = recommendSettings({
+      dataDir,
+      hardware: hardwareFacts(dataDir),
+      routes,
+      indexes: indexer.list(),
+      sessions,
+      current: selection,
+      usage,
+      pricingOptions: { pricing: settings.pricing ?? {}, deepseekHolidays: settings.deepseekHolidays ?? [] },
+    })
+    if (!force && autoTuneState.fingerprint && recommendation.autoTuneFingerprint === autoTuneState.fingerprint) {
+      return { ok: true, skipped: true, reason: 'fingerprint unchanged', state: autoTuneState }
+    }
+    const applied = { ...recommendation, autoTune: force ? true : settings.autoTune !== false }
+    settings = { ...settings, ...applied }
+    indexer.setConfig(applied)
+    ledger.setConfig(applied)
+    await store.write('settings.json', settings)
+    autoTuneState = {
+      applied: true,
+      autoTune: settings.autoTune !== false,
+      at: Date.now(),
+      fingerprint: applied.autoTuneFingerprint,
+      reasons: applied.autoTuneReasons,
+      hardware: applied.hardware,
+    }
+    logger.info?.(`super-dsh: auto-tuned (${applied.autoIndex ? 'index on' : 'index off'}, ${applied.indexModel || 'default model'})`)
+    return { ok: true, applied: true, recommendation: applied, state: autoTuneState }
+  }
+
+  // Run after the service graph is ready. It never blocks tool or UI activation.
+  ready.then(() => {
+    const timer = setTimeout(() => {
+      applyAutoTune(false).catch((error) => logger.warn?.(`super-dsh: auto-tune failed: ${String(error?.message ?? error)}`))
+    }, 1200)
+    timer.unref?.()
+  }).catch(() => {})
 
   // -------------------------------------------------------------------------
   // Prompt guidance and per-agent archive context
@@ -218,6 +346,7 @@ export function apply(ctx, rawConfig) {
     '3. 需要逐字证据、命令输出或原始措辞时用 `action="read"`（可带 fromSeq/toSeq/query）；',
     '4. 多会话任务先用 `action="group"` 读取已关联的 Super Agent 会话组；组内共享目录与摘要，但原文仍按会话隔离；',
     '5. 档案缺失或明显过期时用 `action="refresh"` 建立/重建。自动索引会在回合结束后运行。',
+    '省 Token 规则：同一任务只读一次 overview，不重复读已读章节；优先 chapter，最后才用 read 取精确片段；不要为了“确认”反复 refresh；能基于当前对话回答时不要额外读档案。',
     '归档是派生缓存，不是会话日志本身；任何摘要都可用 `read` 回到原文核对。',
   ].join('\n')
 
@@ -281,7 +410,7 @@ export function apply(ctx, rawConfig) {
       purpose: String(options?.purpose ?? ''),
       aux: Boolean(options?.purpose),
       input: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0,
-      status: 'ok', error: '', durationMs: 0,
+      status: 'ok', error: '', finishKind: '', durationMs: 0,
     }
     let closed = false
     const close = () => {
@@ -306,7 +435,10 @@ export function apply(ctx, rawConfig) {
             record.reasoning += Number(chunk.usage.reasoningTokens) || 0
           } else if (chunk && chunk.type === 'finish') {
             const kind = String(chunk.reason?.kind ?? '')
-            if (kind && kind !== 'completed' && kind !== 'stop') {
+            record.finishKind = kind
+            // `tool-calls`, `length`, `stop` and `completed` are successful
+            // terminal reasons. Only explicit aborts/errors are failures.
+            if (kind === 'aborted' || kind === 'error' || kind === 'failed') {
               record.status = kind === 'aborted' ? 'aborted' : 'error'
               const failure = chunk.reason?.failure ?? chunk.reason
               record.error = String(failure?.message ?? failure?.code ?? kind).slice(0, 240)
@@ -393,7 +525,10 @@ export function apply(ctx, rawConfig) {
           const out = await indexer.refresh(sessionId, { mode: 'full', reason: 'tool-overview', signal: exec.signal })
           index = out.index
         }
-        return { ok: true, ...indexer.overview(sessionId) }
+        return {
+          ok: true, ...indexer.overview(sessionId),
+          exactUsage: exactUsageOf(sessionId), ledgerUsage: ledgerUsageOf(sessionId),
+        }
       }
       if (action === 'toc') return { ok: true, ...indexer.toc(sessionId) }
       if (action === 'chapter') {
@@ -422,14 +557,20 @@ export function apply(ctx, rawConfig) {
       }
       if (action === 'status') {
         const status = powerShellStatus(true)
+        const usage = ledger.dashboard()
         return {
           ok: true, version: VERSION, dataDir,
           sessions: (await source.list()).length,
           indexes: indexer.list().length,
           groups: indexer.groups.length,
           powerShell: status,
-          usage: summaryOfUsage(ledger.dashboard()),
+          usage: summaryOfUsage(usage),
+          cacheHitRate: usage.cache?.hitRate ?? 0,
+          cacheSavingsUsd: usage.today?.cacheSavingsUsd ?? 0,
+          priceTier: usage.priceNow?.tier ?? 'unknown',
           autoIndex: indexer.config.autoIndex,
+          autoTune: autoTuneState,
+          contextCardMode: indexer.config.contextCardMode,
         }
       }
       if (action === 'group') {
@@ -489,31 +630,51 @@ export function apply(ctx, rawConfig) {
   // -------------------------------------------------------------------------
   async function dashboardPayloadReal(requestedSessionId) {
     const usage = ledger.dashboard()
+    const sessions = indexer.dashboardSessions((await source.list()).slice(0, 100)).map((session) => ({
+      ...session,
+      exactUsage: exactUsageOf(session.id),
+      ledgerUsage: ledgerUsageOf(session.id),
+    }))
+    const current = requestedSessionId ? indexer.overview(requestedSessionId) : null
+    if (current) {
+      current.exactUsage = exactUsageOf(requestedSessionId)
+      current.ledgerUsage = ledgerUsageOf(requestedSessionId)
+    }
+    const reconciliation = exactAggregate(sessions)
+    usage.exact = reconciliation
     return {
       ok: true,
       version: VERSION,
       now: Date.now(),
       dataDir,
       requestedSessionId: requestedSessionId || '',
-      current: requestedSessionId ? indexer.overview(requestedSessionId) : null,
+      current,
       indexes: indexer.list().map((index) => ({
         sessionId: index.sessionId, title: index.title, cwd: index.cwd,
         updatedAt: index.updatedAt, chapters: index.chapters.length,
         summary: index.project?.summary ?? '', keyPoints: index.project?.keyPoints ?? [],
         stats: index.stats, degraded: index.degraded, sampled: index.sampled,
+        compression: indexer.overview(index.sessionId).compression,
       })),
-      sessions: indexer.dashboardSessions((await source.list()).slice(0, 100)),
+      sessions,
       groups: indexer.listGroups(),
       usage,
       powerShell: powerShellStatus(),
+      autoTune: autoTuneState,
       settings: {
+        autoTune: settings.autoTune !== false,
         autoIndex: indexer.config.autoIndex,
         autoIndexMinNewChars: indexer.config.autoIndexMinNewChars,
         chapterChars: indexer.config.chapterChars,
         maxSessionChars: indexer.config.maxSessionChars,
+        maxChapterCalls: indexer.config.maxChapterCalls,
         dailyBudgetUsd: indexer.config.dailyBudgetUsd,
         maxGroupMembers: indexer.config.maxGroupMembers,
         indexModel: indexer.config.indexModel,
+        indexReasoningEffort: indexer.config.indexReasoningEffort,
+        contextCardMode: indexer.config.contextCardMode,
+        toolOutputPreview: indexer.config.toolOutputPreview,
+        readLimit: indexer.config.readLimit,
       },
     }
   }
@@ -522,7 +683,9 @@ export function apply(ctx, rawConfig) {
     return {
       todayCalls: usage.today.calls,
       todayCostUsd: usage.today.costUsd,
-      todayTokens: usage.today.input + usage.today.cacheRead + usage.today.cacheWrite + usage.today.output,
+      todayTokens: usage.today.totalTokens,
+      cacheHitRate: usage.cache?.hitRate ?? 0,
+      cacheSavingsUsd: usage.today.cacheSavingsUsd,
       alerts: usage.alerts.length,
     }
   }
@@ -635,7 +798,6 @@ export function apply(ctx, rawConfig) {
       if (action === 'setAutoIndex') {
         const enabled = Boolean(body.enabled)
         indexer.setConfig({ autoIndex: enabled })
-        const settings = store.readSync('settings.json', {}) ?? {}
         settings.autoIndex = enabled
         await store.write('settings.json', settings)
         sendJson(res, 200, { ok: true, autoIndex: enabled })
@@ -645,11 +807,35 @@ export function apply(ctx, rawConfig) {
         const amount = Number(body.amountUsd)
         if (!Number.isFinite(amount) || amount < 0) throw new Error('amountUsd must be a non-negative number')
         indexer.setConfig({ dailyBudgetUsd: amount })
-        ledger.config.dailyBudgetUsd = amount
-        const settings = store.readSync('settings.json', {}) ?? {}
+        ledger.setConfig({ dailyBudgetUsd: amount })
         settings.dailyBudgetUsd = amount
         await store.write('settings.json', settings)
         sendJson(res, 200, { ok: true, dailyBudgetUsd: amount })
+        return
+      }
+      if (action === 'autoTune') {
+        const result = await applyAutoTune(true)
+        sendJson(res, 200, result)
+        return
+      }
+      if (action === 'setAutoTune') {
+        settings.autoTune = Boolean(body.enabled)
+        await store.write('settings.json', settings)
+        if (settings.autoTune) {
+          const result = await applyAutoTune(true)
+          sendJson(res, 200, { ok: true, autoTune: true, result })
+        } else {
+          sendJson(res, 200, { ok: true, autoTune: false })
+        }
+        return
+      }
+      if (action === 'setContextCardMode') {
+        const mode = String(body.mode ?? 'minimal')
+        if (!['off', 'minimal', 'summary'].includes(mode)) throw new Error('mode must be off | minimal | summary')
+        settings.contextCardMode = mode
+        indexer.setConfig({ contextCardMode: mode })
+        await store.write('settings.json', settings)
+        sendJson(res, 200, { ok: true, contextCardMode: mode })
         return
       }
       if (action === 'installPwsh') {

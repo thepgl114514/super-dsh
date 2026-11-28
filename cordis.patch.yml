@@ -16,5 +16,11 @@
         minuteCallWarning: 20
         maxGroupMembers: 10
         indexModel: ''
+        indexReasoningEffort: low
+        contextCardMode: minimal
+        toolOutputPreview: 600
+        readLimit: 12000
+        autoTune: true
         pwshPath: ''
         pricing: {}
+        deepseekHolidays: []

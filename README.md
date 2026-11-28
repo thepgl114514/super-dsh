@@ -20,7 +20,7 @@ The archive is a **derived, reversible index**, not a replacement for the Sessio
 |---|---|
 | **Layered long context** | AI-written project summary, catalog, per-chapter summaries, exact commands and quoted answers. Automatic heuristic fallback when the model is unavailable. |
 | **Replace PowerShell 5.1** | Detects/installs PowerShell 7 through winget. DSH's built-in `pwsh` tool resolves the well-known 7.x path before falling back to 5.1. |
-| **API security** | Per-call tokens, estimated cost, minute/hour bursts, unattributed calls, and official-bill gap detection. |
+| **API security** | Exact cache-miss/cache-hit/cache-write/output buckets, official peak/off-peak prices, cache savings, minute/hour bursts, unattributed calls, and official-bill gap detection. |
 | **Super Agent** | Link 2–10 Sessions to share summaries, catalogs, chapter summaries, and commands without merging raw transcripts. |
 | **Persistence** | Every artifact lives under `$DSH_HOME/super-dsh` as atomic JSON; restart-safe and rebuildable. |
 
@@ -63,7 +63,7 @@ Full Chinese manual: [README.zh-CN.md](README.zh-CN.md). Architecture: [docs/ARC
 
 | Layer | Content | When |
 |---|---|---|
-| L0 | Project summary | Always first; also injected as a short runtime card |
+| L0 | Project summary | Read first on demand; only a fixed minimal pointer is injected by default, preserving the prompt cache |
 | L1 | Catalog / parts | Decide which chapters matter |
 | L2 | Chapter summary + key points | Read only relevant chapters |
 | L3 | Commands and quoted answers | Reproduce operations or cite exact wording |
@@ -106,8 +106,39 @@ super_context action="group" groupId="grp-1a2b3c4d"
 | `minuteCallWarning` | `20` | Calls/minute warning |
 | `maxGroupMembers` | `10` | Super Agent member cap |
 | `indexModel` | `''` | Empty = current default model |
+| `indexReasoningEffort` | `low` | Low reasoning for index calls |
+| `contextCardMode` | `minimal` | `off` / `minimal` / `summary`; minimal preserves the prompt cache |
+| `toolOutputPreview` | `600` | Preview size for ordinary tool output in archives |
+| `readLimit` | `12000` | Default `read` character cap |
+| `autoTune` | `true` | Auto-select the best settings for this machine/profile |
 | `pwshPath` | `''` | Empty = auto-detect |
 | `pricing` | `{}` | Override per-million-token prices |
+| `deepseekHolidays` | `[]` | DeepSeek peak/off-peak holiday overrides |
+
+### Exact cost model
+
+DSH provider usage already separates the four billed buckets. Super DSH does not guess from characters:
+
+```text
+cost = uncachedInput × inputRate
+     + cacheRead × cacheReadRate
+     + cacheWrite × cacheWriteRate
+     + output × outputRate
+```
+
+DeepSeek peak/off-peak pricing, all Kimi routes, cache savings, and sources are documented in [docs/PRICING.md](docs/PRICING.md). The full table lives in `lib/pricing.js`.
+
+### Auto-tune
+
+On first start (and when the hardware/model/session-size fingerprint changes), Super DSH picks:
+
+- whether indexing pays for itself;
+- chapter size and sampled window;
+- max AI calls and daily budget;
+- the already-verified current route for indexing (avoids switching to a free route with expired credentials);
+- low reasoning for index calls;
+- a fixed minimal archive card to protect prompt-cache prefixes;
+- a 12k default read cap.
 
 Runtime toggles are persisted in `$DSH_HOME/super-dsh/settings.json`.
 
@@ -152,7 +183,9 @@ lib/core.js           Pure extraction/chaptering/cost helpers
 lib/indexer.js        Archive engine, AI/fallback, Super Agent
 lib/source.js         Live + persisted Session reads
 lib/store.js          Atomic JSON storage
-lib/usage.js          Usage ledger and alerts
+lib/pricing.js        Official price book (peak/off-peak/cache)
+lib/autotune.js       Machine/DSH auto-tune
+lib/usage.js          Usage ledger, exact cost and alerts
 lib/powershell.js     PowerShell 7 detection/provisioning
 ```
 
