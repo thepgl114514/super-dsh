@@ -923,8 +923,8 @@ window.__ModuleLoader__.load({
       const [currency, setCurrency] = useState(DISPLAY.currency)
       const [data, error, refresh] = useDashboard(selected, scope, 5000)
       useEffect(() => {
-        if (currentSessionId && (scope === 'current' || !selected)) setSelected(currentSessionId)
-      }, [currentSessionId, scope, selected])
+        if (currentSessionId) setSelected(currentSessionId)
+      }, [currentSessionId])
       useEffect(() => {
         if (!selected && data?.sessions?.length) setSelected(data.sessions[0].id)
       }, [data, selected])
