@@ -16,7 +16,7 @@ test('short histories keep auto-index off to avoid index cost', () => {
   })
   assert.equal(rec.autoIndex, false)
   assert.equal(rec.contextCardMode, 'minimal')
-  assert.equal(rec.indexReasoningEffort, 'low')
+  assert.equal(rec.indexReasoningEffort, 'high')
   assert.ok(rec.maxSessionChars >= 120000)
 })
 
@@ -44,3 +44,4 @@ test('low RAM lowers the sampled window', () => {
   assert.ok(rec.maxSessionChars <= 262144)
   assert.equal(rec.autoIndex, true)
 })
+

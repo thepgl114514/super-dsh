@@ -74,12 +74,14 @@ function readConfig(config) {
     minuteCallWarning: Math.max(1, Number(valueOf(config, 'minuteCallWarning', 20)) || 20),
     maxGroupMembers: Math.max(2, Number(valueOf(config, 'maxGroupMembers', 10)) || 10),
     indexModel: String(valueOf(config, 'indexModel', '') || ''),
-    indexReasoningEffort: String(valueOf(config, 'indexReasoningEffort', 'low') || 'low'),
+    indexReasoningEffort: String(valueOf(config, 'indexReasoningEffort', 'high') || 'high'),
     contextCardMode: String(valueOf(config, 'contextCardMode', 'minimal') || 'minimal'),
     mode: String(valueOf(config, 'mode', 'auto') || 'auto'),
-    autoFast: valueOf(config, 'autoFast', true) !== false,
+    // Quality is the hard constraint: no automatic reasoning downgrade.
+    autoFast: false,
     liveCompress: valueOf(config, 'liveCompress', true) !== false,
-    liveDedupe: valueOf(config, 'liveDedupe', true) !== false,
+    liveLossless: true,
+    liveDedupe: false,
     liveMinBytes: Math.max(400, Number(valueOf(config, 'liveMinBytes', 1400)) || 1400),
     liveDedupeTtlMs: Math.max(1000, Number(valueOf(config, 'liveDedupeTtlMs', 600000)) || 600000),
     liveMaxBytes: Math.max(65536, Number(valueOf(config, 'liveMaxBytes', 8388608)) || 8388608),
@@ -180,7 +182,12 @@ export function apply(ctx, rawConfig) {
   const store = new JsonStore(dataDir)
   const cfg = readConfig(rawConfig)
   const savedSettings = store.readSync('settings.json', {}) ?? {}
-  const initialConfig = { ...cfg, ...savedSettings }
+  const initialConfig = {
+    ...cfg, ...savedSettings,
+    // Hard quality constraints: no automatic reasoning downgrade, no lossy
+    // dedupe stubs. Old settings.json values cannot re-enable them.
+    autoFast: false, liveDedupe: false, liveLossless: true, indexReasoningEffort: 'high',
+  }
   let settings = { ...initialConfig }
   // Budget was removed by product request; ignore and drop any legacy value.
   delete settings.dailyBudgetUsd
@@ -362,7 +369,7 @@ export function apply(ctx, rawConfig) {
     '4. 多会话任务先用 `action="group"` 读取已关联的 Super Agent 会话组；组内共享目录与摘要，但原文仍按会话隔离；',
     '5. 档案缺失或明显过期时用 `action="refresh"` 建立/重建。自动索引会在回合结束后运行。',
     '省 Token 规则：同一任务只读一次 overview，不重复读已读章节；优先 chapter，最后才用 read 取精确片段；不要为了“确认”反复 refresh；能基于当前对话回答时不要额外读档案。',
-    '归档是派生缓存，不是会话日志本身；任何摘要都可用 `read` 回到原文核对。',
+    '质量红线：档案摘要只用于定位，不作为事实源；任何会影响结论的数字、命令、引用，必须用 `read` 回到原文核对。归档是派生缓存，不是会话日志本身。',
   ].join('\n')
 
   const MODE_IDS = ['auto', 'fast', 'ppt', 'code', 'paper', 'data', 'research', 'translate', 'writing']
@@ -386,25 +393,8 @@ export function apply(ctx, rawConfig) {
       case 'writing':
         return '写作模式：先定受众与目的，再列提纲；正文具体、少套话；保留用户给定的事实与数字；完成后自检逻辑和重复。'
       default:
-        return '简单任务（单步问答、事实查询、短文案、格式转换）直接回答，不调用工具或档案，不展开内部推理；只有需要文件、外部信息、代码修改或证据时才用工具。复杂任务才按档案分层读取。'
+        return '先判断任务是否需要外部证据或文件；需要时再使用工具或档案，不需要时直接回答。不要为了展示过程而展开无关推理。'
     }
-  }
-
-  function isSimpleRequest(options) {
-    if (!settings.autoFast || options?.purpose) return false
-    const messages = Array.isArray(options?.messages) ? options.messages : []
-    let last = ''
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      const message = messages[index]
-      if (message?.role !== 'user') continue
-      const blocks = Array.isArray(message.content) ? message.content : []
-      last = blocks.map((block) => typeof block?.text === 'string' ? block.text : '').join(' ').trim()
-      break
-    }
-    if (!last || last.length > 220) return false
-    if (/```|https?:\/\/|\b(file|test|build|install|download|search|ppt|paper|code|bug|error|api|json|sql|git|npm|python|debug)\b/i.test(last)) return false
-    if (/写|生成|实现|修改|分析|对比|调研|查一?下|找一?下|下载|安装|修复|测试|论文|幻灯片|表格|代码|重构|部署|为什么/.test(last)) return false
-    return true
   }
 
   ctx.inject(['systemPrompt'], (scoped) => {
@@ -470,18 +460,9 @@ export function apply(ctx, rawConfig) {
       status: 'ok', error: '', finishKind: '', durationMs: 0,
       mode: settings.mode || 'auto', fastPath: false,
     }
-    const simple = isSimpleRequest(options)
-    record.fastPath = simple
-    const effort = options?.purpose ? '' : simple || settings.mode === 'fast'
-      ? 'low'
-      : settings.mode === 'paper'
-        ? 'high'
-        : settings.mode === 'ppt' || settings.mode === 'code'
-          ? 'medium'
-          : ''
-    if (effort) {
-      try { options.reasoningEffort = effort } catch {}
-    }
+    // Never change model reasoning or output settings here. Quality is a hard
+    // constraint; modes only change prompt guidance, not model capability.
+    record.fastPath = false
     let closed = false
     const close = () => {
       if (closed) return
@@ -756,7 +737,7 @@ export function apply(ctx, rawConfig) {
         indexReasoningEffort: indexer.config.indexReasoningEffort,
         contextCardMode: indexer.config.contextCardMode,
         mode: settings.mode || 'auto',
-        autoFast: settings.autoFast !== false,
+        autoFast: false,
         liveCompress: liveStats.enabled,
         liveDedupe: liveStats.dedupe,
         toolOutputPreview: indexer.config.toolOutputPreview,
@@ -946,13 +927,6 @@ export function apply(ctx, rawConfig) {
         sendJson(res, 200, { ok: true, liveCompress: settings.liveCompress })
         return
       }
-      if (action === 'setLiveDedupe') {
-        settings.liveDedupe = Boolean(body.enabled)
-        live.setConfig({ liveDedupe: settings.liveDedupe })
-        await store.write('settings.json', settings)
-        sendJson(res, 200, { ok: true, liveDedupe: settings.liveDedupe })
-        return
-      }
       if (action === 'resetLive') {
         live.stats.compressions = 0
         live.stats.dedupes = 0
@@ -974,12 +948,6 @@ export function apply(ctx, rawConfig) {
         indexer.setConfig({ mode })
         await store.write('settings.json', settings)
         sendJson(res, 200, { ok: true, mode })
-        return
-      }
-      if (action === 'setAutoFast') {
-        settings.autoFast = Boolean(body.enabled)
-        await store.write('settings.json', settings)
-        sendJson(res, 200, { ok: true, autoFast: settings.autoFast })
         return
       }
       if (action === 'setContextCardMode') {
@@ -1036,3 +1004,5 @@ export function apply(ctx, rawConfig) {
     }), 'super-dsh: reward code')
   })
 }
+
+

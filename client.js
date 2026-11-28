@@ -265,10 +265,10 @@ window.__ModuleLoader__.load({
       const live = props.live || {}
       const refresh = props.refresh
       const [busy, setBusy] = useState('')
-      const toggle = async (key, value) => {
-        setBusy(key)
+      const toggle = async (value) => {
+        setBusy('compress')
         try {
-          await apiPost({ action: key === 'compress' ? 'setLiveCompress' : 'setLiveDedupe', enabled: value })
+          await apiPost({ action: 'setLiveCompress', enabled: value })
           await refresh?.()
         } catch (error) { alert(String(error?.message ?? error)) }
         setBusy('')
@@ -280,19 +280,18 @@ window.__ModuleLoader__.load({
             h('div', { className: 'sd-eyebrow' }, 'LIVE TOOL SAVER'),
             h('h2', null, '工具输出实时压缩')),
           h('div', { className: 'sd-inline' },
-            h(Pill, { tone: live.enabled ? 'good' : '' }, live.enabled ? '压缩开启' : '压缩关闭'),
-            h(Pill, { tone: live.dedupe ? 'good' : '' }, live.dedupe ? '去重开启' : '去重关闭'))),
-        h('p', { className: 'sd-dim' }, '只处理当前轮的大块工具输出：先落盘原文，再给模型带取回路径的精简版。错误输出、read、super_context、super_expand 不压；不重写历史，保护缓存。'),
+            h(Pill, { tone: 'good' }, '严格无损'),
+            h(Pill, { tone: live.enabled ? 'good' : '' }, live.enabled ? '压缩开启' : '压缩关闭'))),
+        h('p', { className: 'sd-dim' }, '只做确定性无损压缩：JSON / JSONL 的空白归一化，逐值保留。普通文本、日志、错误输出一律原样放行；不截断、不替换、不去重。原文仍落盘，可用 super_expand 取回。'),
         live.enabled ? h('div', { className: 'sd-kpis sd-kpis-three' },
-          h(Kpi, { label: '压缩 / 去重', value: `${fmtInt(live.compressions)} / ${fmtInt(live.dedupes)}`, sub: `${fmtSize(live.bytesBefore)} → ${fmtSize(live.bytesAfter)}` }),
+          h(Kpi, { label: '无损压缩', value: fmtInt(live.compressions), sub: `${fmtSize(live.bytesBefore)} → ${fmtSize(live.bytesAfter)}` }),
           h(Kpi, { label: '实时节省', value: fmtSize(live.savedBytes), sub: `${pct}% · 约 ${fmtInt(live.avoidedTokens)} token` }),
           h(Kpi, { label: '最近命中', value: live.recent?.[0]?.tool || '—', sub: live.recent?.[0]?.detail || '等待下一次大输出' })) : null,
         live.enabled && live.byTool?.length ? h('div', { className: 'sd-live-tools' }, live.byTool.slice(0, 6).map((row) =>
           h('span', { key: row.tool, className: 'sd-live-tool' }, `${row.tool} · ${fmtSize(row.saved)}`))) : null,
         h('div', { className: 'sd-inline', style: { marginTop: 10 } },
-          h('button', { className: 'sd-btn', disabled: busy === 'compress', onClick: () => toggle('compress', !live.enabled) }, live.enabled ? '关闭实时压缩' : '开启实时压缩'),
-          h('button', { className: 'sd-btn ghost', disabled: busy === 'dedupe', onClick: () => toggle('dedupe', !live.dedupe) }, live.dedupe ? '关闭去重' : '开启去重'),
-          h('span', { className: 'sd-dim', style: { fontSize: 10 } }, '大输出可用 super_expand 取回原文')))
+          h('button', { className: 'sd-btn', disabled: busy === 'compress', onClick: () => toggle(!live.enabled) }, live.enabled ? '关闭无损压缩' : '开启无损压缩'),
+          h('span', { className: 'sd-dim', style: { fontSize: 10 } }, '普通文本不截断；不改变模型推理与输出参数')))
     }
 
     function OverviewTab(props) {
@@ -754,15 +753,13 @@ window.__ModuleLoader__.load({
       const [outputLimit, setOutputLimit] = useState('0')
       const [concurrency, setConcurrency] = useState('0')
       const [rate, setRate] = useState('7.1')
-      const [autoFast, setAutoFast] = useState(true)
       const status = data?.powerShell || {}
       useEffect(() => {
         if (data?.settings?.maxContextTokens != null) setContextLimit(String(data.settings.maxContextTokens))
         if (data?.settings?.maxOutputTokens != null) setOutputLimit(String(data.settings.maxOutputTokens))
         if (data?.settings?.maxConcurrency != null) setConcurrency(String(data.settings.maxConcurrency))
         if (data?.settings?.usdCnyRate != null) setRate(String(data.settings.usdCnyRate))
-        if (data?.settings?.autoFast != null) setAutoFast(Boolean(data.settings.autoFast))
-      }, [data?.settings?.maxContextTokens, data?.settings?.maxOutputTokens, data?.settings?.maxConcurrency, data?.settings?.usdCnyRate, data?.settings?.autoFast])
+      }, [data?.settings?.maxContextTokens, data?.settings?.maxOutputTokens, data?.settings?.maxConcurrency, data?.settings?.usdCnyRate])
       const setAuto = async () => {
         setBusy('auto')
         try { await apiPost({ action: 'setAutoIndex', enabled: !data?.settings?.autoIndex }); await refresh() } catch (error) { alert(String(error.message || error)) }
@@ -818,15 +815,6 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sd-segment' },
             h('button', { className: scope === 'current' ? 'active' : '', onClick: () => setScope('current') }, '仅当前对话'),
             h('button', { className: scope === 'all' ? 'active' : '', onClick: () => setScope('all') }, '全部对话'))),
-        h(Card, null,
-          h('div', { className: 'sd-card-head' }, h('h2', null, '简单任务自动加速'), h(Pill, { tone: autoFast ? 'good' : '' }, autoFast ? '开启' : '关闭')),
-          h('p', { className: 'sd-dim' }, '识别到单步问答、短事实、短文案或格式转换时，自动使用低推理并提示模型直接回答；不降低输出上限，不改变复杂任务路径。'),
-          h('button', {
-            className: `sd-btn ${autoFast ? 'ghost' : 'primary'}`,
-            onClick: async () => {
-              try { await apiPost({ action: 'setAutoFast', enabled: !autoFast }); setAutoFast(!autoFast); await refresh() } catch (error) { alert(String(error?.message ?? error)) }
-            },
-          }, autoFast ? '关闭自动加速' : '开启自动加速')),
         h(Card, { className: 'sd-important' },
           h('div', { className: 'sd-card-head' },
             h('div', null,
@@ -835,7 +823,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'sd-inline' },
               h(Pill, { tone: data?.settings?.autoTune ? 'good' : '' }, data?.settings?.autoTune ? '自动生效' : '已关闭'),
               h(Pill, null, auto.applied ? '已应用' : '待应用'))),
-          h('p', { className: 'sd-dim' }, '根据本机 CPU / 内存 / 磁盘、DSH 当前模型上下文、会话规模与缓存命中，自动选择：是否索引、章节大小、采样上限、调用次数、索引模型和低推理强度。目标是让“省下的读取 Token”大于“索引成本”。'),
+          h('p', { className: 'sd-dim' }, '根据本机 CPU / 内存 / 磁盘、DSH 当前模型上下文、会话规模与缓存命中，自动选择：是否索引、章节大小、采样上限、调用次数、索引模型和高推理强度。目标是让“省下的读取 Token”大于“索引成本”。'),
           h('div', { className: 'sd-setting-row' },
             h('div', null,
               h('div', { className: 'sd-setting-title' }, '自动为本机调优'),
@@ -850,7 +838,7 @@ window.__ModuleLoader__.load({
           h('ul', { className: 'sd-points sd-reasons' }, (auto.reasons || []).map((reason, index) => h('li', { key: index }, reason))),
           h('dl', { className: 'sd-dl' },
             h('dt', null, '索引模型'), h('dd', { className: 'sd-mono' }, data?.settings?.indexModel || '跟随当前默认模型'),
-            h('dt', null, '推理强度'), h('dd', null, data?.settings?.indexReasoningEffort || 'low'),
+            h('dt', null, '推理强度'), h('dd', null, data?.settings?.indexReasoningEffort || 'high'),
             h('dt', null, '单次最多 AI 调用'), h('dd', null, String(data?.settings?.maxChapterCalls ?? '—')),
             h('dt', null, 'read 默认上限'), h('dd', null, `${fmtInt(data?.settings?.readLimit)} 字符`))),
         h(Card, null,
@@ -1237,4 +1225,5 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
 
