@@ -94,7 +94,7 @@ action="search" query="Cloudflare"      # 全档案 + 原文搜索
 
 ### 3.4 AI 失败怎么办
 
-- 无 LLM、预算用完、网络错误、JSON 不合法 → 该章节使用**启发式摘要**；
+- 无 LLM、网络错误、JSON 不合法 → 该章节使用**启发式摘要**；
 - 项目摘要用章节标题和摘要拼装；
 - 控制台显示「部分启发式」，不会把失败伪装成成功；
 - 下次手动「重建档案」会重试。
@@ -105,7 +105,7 @@ action="search" query="Cloudflare"      # 全档案 + 原文搜索
 - 新内容不足 `autoIndexMinNewChars`（默认 1,800 字符）则跳过；
 - 只重新摘要 hash 变化的章节；
 - 每轮最多 `maxChapterCalls`（默认 8）次 AI 调用，超出部分用启发式；
-- 每日预算 `dailyBudgetUsd` 用完后暂停 AI，仅做启发式；
+- 不设每日预算上限；上下文、输出、并发由用户自由设置，留空/0 即平台最高；
 - 默认只注入一句固定的“档案可用”指针，不把摘要塞进每轮请求；这样不会因档案更新而改写 prompt 前缀、破坏缓存。需要摘要时由模型调用 `overview`。喜欢自动摘要可把 `contextCardMode` 改为 `summary`。
 
 ---
@@ -203,11 +203,12 @@ pricing:
 
 > 这是按 provider 精确 usage 与官方公开价计算的金额；实际发票仍可能受税费、四舍五入、节假日和供应商调价影响。
 
+> **缓存折扣不属于本插件的节省。** 缓存命中带来的低价归功于 DeepSeek 优秀的上下文缓存体系；Super DSH 只负责准确展示命中率与平台折扣，不把它算进“插件节省”。PPT 与宣传也不会把缓存折扣计入插件成绩。
+
 ### 5.3 告警
 
 | 告警 | 触发 |
 |---|---|
-| `daily-budget` | 今日精确费用达到 `dailyBudgetUsd` |
 | `hourly-burst` | 最近 1 小时调用 ≥ `hourlyCallWarning` |
 | `minute-burst` | 最近 1 分钟调用 ≥ `minuteCallWarning` |
 | `unattributed` | 有调用没有 `sessionId` 且不是辅助调用 |
@@ -226,12 +227,16 @@ pricing:
 
 控制台「API 安全 → 官方账单核对」填入官方今日消费，即可计算差额并触发 `official-gap`。**若差额无法解释，请立即在供应商控制台轮换 API Key。**
 
-### 5.5 自动为本机省 Token
+### 5.5 双币显示
+
+控制台右上角可在 **$ USD / ¥ CNY** 之间切换。汇率默认 `7.1`，在 **设置 → 上下文/输出/并发** 中可改；只影响展示，不改变供应商实际美元账单。
+
+### 5.6 自动为本机省 Token
 
 控制台 → **设置 → 本机最佳省 Token 设置**：
 
 - 读取 CPU、内存、磁盘、DSH 当前模型上下文、会话规模、缓存命中率；
-- 自动选择是否开启索引、章节大小、单会话采样上限、单次 AI 调用次数、每日预算；
+- 自动选择是否开启索引、章节大小、单会话采样上限、单次 AI 调用次数；
 - 索引模型优先沿用已验证的当前路由，避免切到无凭据/已过期的“免费”路由；
 - 索引调用使用 `reasoningEffort=low`；
 - 档案卡默认使用固定最小提示，避免每次改写前缀导致缓存失效；
@@ -320,7 +325,7 @@ super-dsh/
 │  └─ ...
 ├─ groups.json                # Super Agent 关联组
 ├─ usage.json                 # API 用量、费用、官方账单核对、最近调用
-├─ settings.json              # 控制台开关（自动索引、预算）
+├─ settings.json              # 控制台开关（自动索引、上下文/输出/并发、汇率）
 └─ ...
 ```
 
@@ -346,7 +351,6 @@ super-dsh/
 | `chapterChars` | `26000` | 单章目标字符数 |
 | `maxSessionChars` | `700000` | 单会话索引采样上限 |
 | `maxChapterCalls` | `6` | 单次刷新最多 AI 章节调用 |
-| `dailyBudgetUsd` | `2` | 每日 AI 预算；超出后只用启发式 |
 | `officialGapWarningUsd` | `0.5` | 官方账单差额告警阈值 |
 | `hourlyCallWarning` | `120` | 每小时调用告警 |
 | `minuteCallWarning` | `20` | 每分钟调用告警 |
@@ -356,12 +360,16 @@ super-dsh/
 | `contextCardMode` | `minimal` | `off` / `minimal` / `summary`；默认固定最小卡，保护缓存 |
 | `toolOutputPreview` | `600` | 档案里普通工具输出预览字符数 |
 | `readLimit` | `12000` | `read` 默认返回字符上限 |
+| `maxContextTokens` | `0` | 上下文上限；0 = 平台最大 |
+| `maxOutputTokens` | `0` | 输出上限；0 = 平台最大 |
+| `maxConcurrency` | `0` | 索引并发；0 = 平台最高 |
+| `usdCnyRate` | `7.1` | 控制台 USD → CNY 汇率 |
 | `autoTune` | `true` | 首次启动后自动选择本机最佳设置 |
 | `pwshPath` | `''` | 显式 pwsh 路径；空 = 自动检测 |
 | `pricing` | `{}` | 覆盖默认单价表 |
 | `deepseekHolidays` | `[]` | DeepSeek 峰谷计价的中国法定节假日日期 |
 
-运行时开关（自动索引、预算、自动调优、档案卡模式）也可在控制台修改，写入 `settings.json`，重启后保留。自动调优会写入 `autoTuneFingerprint`、`autoTuneReasons`、`hardware` 等诊断字段。
+运行时开关（自动索引、上下文/输出/并发、汇率、自动调优、档案卡模式）也可在控制台修改，写入 `settings.json`，重启后保留。自动调优会写入 `autoTuneFingerprint`、`autoTuneReasons`、`hardware` 等诊断字段。
 
 ---
 
@@ -394,7 +402,7 @@ super-dsh/
 - **只看见 DSH 调用**：本插件无法读取供应商控制台或其他设备的调用；官方账单核对是人工输入。
 - **超长会话会采样**：默认最多索引 700k 字符；超过后中段采样，但原文仍完整。
 - **Super Agent 不是子代理运行时**：它共享档案与目录，不自动创建新的 DSH Agent；需要新建子代理时仍用 DSH 的 `subagent`。
-- **自动索引会消耗 Token**：默认预算 $2/天并限制单次调用数；可在控制台关闭。
+- **自动索引会消耗 Token**：不设预算上限，但受单次章节调用数与自动索引开关控制；可在控制台关闭。
 - **PowerShell 安装依赖 winget/网络**：安装失败时控制台会显示原因，可手动安装。
 
 ---

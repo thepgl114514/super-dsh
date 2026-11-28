@@ -100,7 +100,10 @@ super_context action="group" groupId="grp-1a2b3c4d"
 | `chapterChars` | `26000` | Target chapter size |
 | `maxSessionChars` | `700000` | Timeline sampling cap per Session |
 | `maxChapterCalls` | `6` | AI chapter calls per refresh |
-| `dailyBudgetUsd` | `2` | Pause AI above this daily estimate |
+| `maxContextTokens` | `0` | Context cap; 0 = platform maximum |
+| `maxOutputTokens` | `0` | Output cap; 0 = platform maximum |
+| `maxConcurrency` | `0` | Index concurrency; 0 = platform maximum |
+| `usdCnyRate` | `7.1` | USD → CNY display rate |
 | `officialGapWarningUsd` | `0.5` | Official-bill gap alert threshold |
 | `hourlyCallWarning` | `120` | Calls/hour warning |
 | `minuteCallWarning` | `20` | Calls/minute warning |
@@ -134,7 +137,7 @@ On first start (and when the hardware/model/session-size fingerprint changes), S
 
 - whether indexing pays for itself;
 - chapter size and sampled window;
-- max AI calls and daily budget;
+- max AI calls;
 - the already-verified current route for indexing (avoids switching to a free route with expired credentials);
 - low reasoning for index calls;
 - a fixed minimal archive card to protect prompt-cache prefixes;
@@ -198,7 +201,7 @@ lib/powershell.js     PowerShell 7 detection/provisioning
 - Only calls passing through this DSH instance are observed.
 - Very long Sessions are sampled in the middle; raw events remain complete.
 - Super Agent shares archives, not a new agent runtime; use DSH `subagent` for that.
-- Auto-indexing consumes tokens and is bounded by budget and call caps.
+- Auto-indexing consumes tokens; it has no spend budget, but is bounded by per-refresh call caps and the auto-index switch. Context/output/concurrency default to the platform maximum when set to 0.
 
 ---
 

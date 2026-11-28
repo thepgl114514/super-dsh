@@ -68,7 +68,6 @@ function readConfig(config) {
     chapterChars: Math.max(4000, Number(valueOf(config, 'chapterChars', 26000)) || 26000),
     maxSessionChars: Math.max(20000, Number(valueOf(config, 'maxSessionChars', 700000)) || 700000),
     maxChapterCalls: Math.max(1, Number(valueOf(config, 'maxChapterCalls', 6)) || 6),
-    dailyBudgetUsd: Math.max(0, Number(valueOf(config, 'dailyBudgetUsd', 2)) || 0),
     officialGapWarningUsd: Math.max(0, Number(valueOf(config, 'officialGapWarningUsd', 0.5)) || 0),
     hourlyCallWarning: Math.max(1, Number(valueOf(config, 'hourlyCallWarning', 120)) || 120),
     minuteCallWarning: Math.max(1, Number(valueOf(config, 'minuteCallWarning', 20)) || 20),
@@ -78,6 +77,10 @@ function readConfig(config) {
     contextCardMode: String(valueOf(config, 'contextCardMode', 'minimal') || 'minimal'),
     toolOutputPreview: Math.max(200, Number(valueOf(config, 'toolOutputPreview', 600)) || 600),
     readLimit: Math.max(2000, Number(valueOf(config, 'readLimit', 12000)) || 12000),
+    maxContextTokens: Math.max(0, Number(valueOf(config, 'maxContextTokens', 0)) || 0),
+    maxOutputTokens: Math.max(0, Number(valueOf(config, 'maxOutputTokens', 0)) || 0),
+    maxConcurrency: Math.max(0, Number(valueOf(config, 'maxConcurrency', 0)) || 0),
+    usdCnyRate: Math.max(0.01, Number(valueOf(config, 'usdCnyRate', 7.1)) || 7.1),
     autoTune: valueOf(config, 'autoTune', true) !== false,
     pwshPath: String(valueOf(config, 'pwshPath', '') || ''),
     pricing: valueOf(config, 'pricing', {}) || {},
@@ -171,6 +174,8 @@ export function apply(ctx, rawConfig) {
   const savedSettings = store.readSync('settings.json', {}) ?? {}
   const initialConfig = { ...cfg, ...savedSettings }
   let settings = { ...initialConfig }
+  // Budget was removed by product request; ignore and drop any legacy value.
+  delete settings.dailyBudgetUsd
   const source = new SessionSource(ctx, logger)
   const ledger = new UsageLedger(store, { config: initialConfig, logger })
   const indexer = new ContextIndexer({
@@ -668,13 +673,16 @@ export function apply(ctx, rawConfig) {
         chapterChars: indexer.config.chapterChars,
         maxSessionChars: indexer.config.maxSessionChars,
         maxChapterCalls: indexer.config.maxChapterCalls,
-        dailyBudgetUsd: indexer.config.dailyBudgetUsd,
         maxGroupMembers: indexer.config.maxGroupMembers,
         indexModel: indexer.config.indexModel,
         indexReasoningEffort: indexer.config.indexReasoningEffort,
         contextCardMode: indexer.config.contextCardMode,
         toolOutputPreview: indexer.config.toolOutputPreview,
         readLimit: indexer.config.readLimit,
+        maxContextTokens: indexer.config.maxContextTokens,
+        maxOutputTokens: indexer.config.maxOutputTokens,
+        maxConcurrency: indexer.config.maxConcurrency,
+        usdCnyRate: settings.usdCnyRate || 7.1,
       },
     }
   }
@@ -803,14 +811,31 @@ export function apply(ctx, rawConfig) {
         sendJson(res, 200, { ok: true, autoIndex: enabled })
         return
       }
-      if (action === 'setBudget') {
-        const amount = Number(body.amountUsd)
-        if (!Number.isFinite(amount) || amount < 0) throw new Error('amountUsd must be a non-negative number')
-        indexer.setConfig({ dailyBudgetUsd: amount })
-        ledger.setConfig({ dailyBudgetUsd: amount })
-        settings.dailyBudgetUsd = amount
+      if (action === 'setLimits') {
+        const context = Number(body.maxContextTokens)
+        const output = Number(body.maxOutputTokens)
+        const concurrency = Number(body.maxConcurrency)
+        const rate = body.usdCnyRate === undefined ? settings.usdCnyRate : Number(body.usdCnyRate)
+        if (!Number.isFinite(context) || context < 0) throw new Error('maxContextTokens must be >= 0')
+        if (!Number.isFinite(output) || output < 0) throw new Error('maxOutputTokens must be >= 0')
+        if (!Number.isFinite(concurrency) || concurrency < 0) throw new Error('maxConcurrency must be >= 0')
+        if (!Number.isFinite(rate) || rate <= 0) throw new Error('usdCnyRate must be > 0')
+        settings.maxContextTokens = Math.floor(context)
+        settings.maxOutputTokens = Math.floor(output)
+        settings.maxConcurrency = Math.floor(concurrency)
+        settings.usdCnyRate = rate
+        indexer.setConfig({
+          maxContextTokens: settings.maxContextTokens,
+          maxOutputTokens: settings.maxOutputTokens,
+          maxConcurrency: settings.maxConcurrency,
+        })
         await store.write('settings.json', settings)
-        sendJson(res, 200, { ok: true, dailyBudgetUsd: amount })
+        sendJson(res, 200, {
+          ok: true, maxContextTokens: settings.maxContextTokens,
+          maxOutputTokens: settings.maxOutputTokens,
+          maxConcurrency: settings.maxConcurrency,
+          usdCnyRate: settings.usdCnyRate,
+        })
         return
       }
       if (action === 'autoTune') {

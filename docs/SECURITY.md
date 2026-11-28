@@ -8,7 +8,7 @@ Super DSH runs inside the DSH Host process with the user's authority. Its main r
 2. **Sensitive data in summaries** — archives retain commands and quotes. Protect the data directory.
 3. **API route abuse** — a malicious local page could try to POST actions. The route requires JSON and checks Origin; it never returns secrets.
 4. **PowerShell provisioning** — installing software changes the machine. It is explicitly user-initiated from the console and uses winget.
-5. **Cost** — automatic indexing calls the model. It is bounded by a daily budget estimate, per-refresh call cap, and a global off switch.
+5. **Cost** — automatic indexing calls the model. It has no spend budget; it is bounded by the per-refresh call cap and the global off switch. Context/output/concurrency default to the platform maximum when set to 0.
 
 ## What the plugin does not do
 

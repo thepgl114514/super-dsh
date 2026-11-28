@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useMemo, useRef, useState } = React
     const API = '/super-dsh/api'
 
+    const DISPLAY = { currency: 'USD', rate: 7.1 }
     const COPY = {
       brand: 'Super DSH',
       series: 'TRYING 系列 · TRY MORE INTERESTING',
@@ -58,10 +59,12 @@ window.__ModuleLoader__.load({
       return String(Math.round(number))
     }
     function fmtMoney(value, digits = 4) {
-      const number = Number(value) || 0
-      if (number === 0) return '$0.0000'
-      if (Math.abs(number) < 0.01) return `$${number.toFixed(digits)}`
-      return `$${number.toFixed(2)}`
+      const usd = Number(value) || 0
+      const number = DISPLAY.currency === 'CNY' ? usd * DISPLAY.rate : usd
+      const symbol = DISPLAY.currency === 'CNY' ? '¥' : '$'
+      if (number === 0) return `${symbol}0.0000`
+      if (Math.abs(number) < 0.01) return `${symbol}${number.toFixed(digits)}`
+      return `${symbol}${number.toFixed(2)}`
     }
     function fmtTime(ts) {
       if (!ts) return '—'
@@ -262,7 +265,7 @@ window.__ModuleLoader__.load({
             sub: `${today.calls || 0} 次调用 · ${fmtInt((today.input || 0) + (today.cacheRead || 0) + (today.cacheWrite || 0) + (today.output || 0))} tokens`,
             tone: (today.costUsd || 0) > 0 ? 'accent' : '',
           }),
-          h(Kpi, { label: '缓存节省', value: fmtMoney(cache.savingsUsd), sub: `命中率 ${((cache.hitRate || 0) * 100).toFixed(1)}% · 免缓存 ${fmtMoney(cache.costNoCacheUsd)}` }),
+          h(Kpi, { label: '平台缓存折扣', value: fmtMoney(cache.platformDiscountUsd ?? cache.savingsUsd), sub: `DeepSeek 缓存体系带来 · 命中 ${((cache.hitRate || 0) * 100).toFixed(1)}% · 不计入插件节省` }),
           h(Kpi, { label: '已建档会话', value: String(indexes.length), sub: `${chapters} 个章节 · 自动索引${data?.settings?.autoIndex ? '开启' : '关闭'}` }),
           h(Kpi, { label: 'Super Agent', value: String(groups.length), sub: '跨会话共享目录与摘要' }),
           h(Kpi, {
@@ -519,25 +522,27 @@ window.__ModuleLoader__.load({
     }
 
     function fmtRate(value) {
-      const number = Number(value) || 0
+      const usd = Number(value) || 0
+      const number = DISPLAY.currency === 'CNY' ? usd * DISPLAY.rate : usd
       if (number === 0) return '免费'
       return number < 0.01 ? number.toFixed(4) : number.toFixed(2)
     }
+    function moneySymbol() { return DISPLAY.currency === 'CNY' ? '¥' : '$' }
 
     function PriceTable(props) {
       const rows = props.rows || []
       return h('div', { className: 'sd-table-wrap' }, h('table', { className: 'sd-table sd-price-table' },
         h('thead', null, h('tr', null,
-          h('th', null, '模型'), h('th', null, '输入（未命中）'), h('th', null, '缓存命中'),
+          h('th', null, '模型'), h('th', null, `输入（未命中，${DISPLAY.currency}/1M）`), h('th', null, '缓存命中'),
           h('th', null, '缓存写'), h('th', null, '输出'), h('th', null, '上下文'))),
         h('tbody', null, rows.map((row) => h('tr', { key: row.key },
           h('td', null,
             h('div', { className: 'sd-session-title' }, row.label),
             h('div', { className: 'sd-dim sd-mono' }, `${row.provider}/${row.model}`)),
-          h('td', { className: 'sd-num-cell' }, `$${fmtRate(row.input)}`),
-          h('td', { className: 'sd-num-cell sd-green' }, `$${fmtRate(row.cacheRead)}`),
-          h('td', { className: 'sd-num-cell' }, row.cacheWrite ? `$${fmtRate(row.cacheWrite)}` : '—'),
-          h('td', { className: 'sd-num-cell' }, `$${fmtRate(row.output)}`),
+          h('td', { className: 'sd-num-cell' }, `${moneySymbol()}${fmtRate(row.input)}`),
+          h('td', { className: 'sd-num-cell sd-green' }, `${moneySymbol()}${fmtRate(row.cacheRead)}`),
+          h('td', { className: 'sd-num-cell' }, row.cacheWrite ? `${moneySymbol()}${fmtRate(row.cacheWrite)}` : '—'),
+          h('td', { className: 'sd-num-cell' }, `${moneySymbol()}${fmtRate(row.output)}`),
           h('td', { className: 'sd-dim' }, fmtInt(row.contextWindow)))))))
     }
 
@@ -580,7 +585,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'sd-kpis' },
           h(Kpi, { label: '今日花费（精确）', value: fmtMoney(today.costUsd), sub: `${today.calls || 0} 次调用 · ${priceTier === 'peak' ? '峰时价' : priceTier === 'off-peak' ? '谷时价' : '标准价'}`, tone: 'accent' }),
           h(Kpi, { label: '今日 Token', value: fmtInt(today.totalTokens), sub: `未缓存 ${fmtInt(today.input)} · 缓存命中 ${fmtInt(today.cacheRead)} · 输出 ${fmtInt(today.output)}` }),
-          h(Kpi, { label: '缓存节省', value: fmtMoney(cache.savingsUsd), sub: `命中率 ${((cache.hitRate || 0) * 100).toFixed(1)}% · 免缓存成本 ${fmtMoney(cache.costNoCacheUsd)}`, tone: 'accent' }),
+          h(Kpi, { label: '平台缓存折扣', value: fmtMoney(cache.platformDiscountUsd ?? cache.savingsUsd), sub: `DeepSeek 缓存体系 · 命中 ${((cache.hitRate || 0) * 100).toFixed(1)}% · 非插件节省`, tone: 'accent' }),
           h(Kpi, { label: '7 天 / 30 天', value: fmtMoney(usage.week?.costUsd), sub: `30 天 ${fmtMoney(usage.month?.costUsd)} · ${usage.week?.calls || 0}/${usage.month?.calls || 0} 次` })),
         exact || ledgerUsage ? h(Card, null,
           h('div', { className: 'sd-card-head' },
@@ -648,19 +653,34 @@ window.__ModuleLoader__.load({
       const refresh = props.refresh
       const [busy, setBusy] = useState('')
       const [output, setOutput] = useState('')
-      const [budget, setBudget] = useState('')
+      const [contextLimit, setContextLimit] = useState('0')
+      const [outputLimit, setOutputLimit] = useState('0')
+      const [concurrency, setConcurrency] = useState('0')
+      const [rate, setRate] = useState('7.1')
       const status = data?.powerShell || {}
       useEffect(() => {
-        if (data?.settings?.dailyBudgetUsd != null) setBudget(String(data.settings.dailyBudgetUsd))
-      }, [data?.settings?.dailyBudgetUsd])
+        if (data?.settings?.maxContextTokens != null) setContextLimit(String(data.settings.maxContextTokens))
+        if (data?.settings?.maxOutputTokens != null) setOutputLimit(String(data.settings.maxOutputTokens))
+        if (data?.settings?.maxConcurrency != null) setConcurrency(String(data.settings.maxConcurrency))
+        if (data?.settings?.usdCnyRate != null) setRate(String(data.settings.usdCnyRate))
+      }, [data?.settings?.maxContextTokens, data?.settings?.maxOutputTokens, data?.settings?.maxConcurrency, data?.settings?.usdCnyRate])
       const setAuto = async () => {
         setBusy('auto')
         try { await apiPost({ action: 'setAutoIndex', enabled: !data?.settings?.autoIndex }); await refresh() } catch (error) { alert(String(error.message || error)) }
         setBusy('')
       }
-      const saveBudget = async () => {
-        setBusy('budget')
-        try { await apiPost({ action: 'setBudget', amountUsd: Number(budget) }); await refresh() } catch (error) { alert(String(error.message || error)) }
+      const saveLimits = async () => {
+        setBusy('limits')
+        try {
+          await apiPost({
+            action: 'setLimits',
+            maxContextTokens: Number(contextLimit) || 0,
+            maxOutputTokens: Number(outputLimit) || 0,
+            maxConcurrency: Number(concurrency) || 0,
+            usdCnyRate: Number(rate) || 7.1,
+          })
+          await refresh()
+        } catch (error) { alert(String(error.message || error)) }
         setBusy('')
       }
       const runAutoTune = async () => {
@@ -723,8 +743,12 @@ window.__ModuleLoader__.load({
             h('div', null, h('div', { className: 'sd-setting-title' }, '回合结束后自动整理'), h('div', { className: 'sd-dim' }, '每个 turn/end 后延迟约 12 秒增量整理；新内容不足阈值会跳过，避免频繁调用。')),
             h('button', { className: `sd-switch ${data?.settings?.autoIndex ? 'on' : ''}`, onClick: setAuto, disabled: busy === 'auto', role: 'switch', 'aria-checked': Boolean(data?.settings?.autoIndex) }, h('span'))),
           h('div', { className: 'sd-form-row' },
-            h('input', { className: 'sd-input', type: 'number', min: '0', step: '0.1', value: budget, onChange: (event) => setBudget(event.target.value), placeholder: '每日 AI 预算（USD）' }),
-            h('button', { className: 'sd-btn', onClick: saveBudget, disabled: busy === 'budget' }, busy === 'budget' ? '保存中…' : '保存每日预算')),
+            h('input', { className: 'sd-input', type: 'number', min: '0', step: '1000', value: contextLimit, onChange: (event) => setContextLimit(event.target.value), placeholder: '上下文 tokens（0 = 平台最大）' }),
+            h('input', { className: 'sd-input', type: 'number', min: '0', step: '1000', value: outputLimit, onChange: (event) => setOutputLimit(event.target.value), placeholder: '输出 tokens（0 = 平台最大）' }),
+            h('input', { className: 'sd-input', type: 'number', min: '0', step: '1', value: concurrency, onChange: (event) => setConcurrency(event.target.value), placeholder: '并发（0 = 平台最高）' }),
+            h('input', { className: 'sd-input', type: 'number', min: '0.01', step: '0.01', value: rate, onChange: (event) => setRate(event.target.value), placeholder: 'USD→CNY 汇率' }),
+            h('button', { className: 'sd-btn primary', onClick: saveLimits, disabled: busy === 'limits' }, busy === 'limits' ? '保存中…' : '保存上下文/输出/并发')),
+          h('p', { className: 'sd-dim', style: { fontSize: 10.5, margin: '6px 0 0' } }, '留空或填 0 = 使用该模型的平台最高输出、最大上下文、最高并发；这不是预算限制。'),
           h('dl', { className: 'sd-dl' },
             h('dt', null, '章节目标大小'), h('dd', null, `${fmtInt(data?.settings?.chapterChars)} 字符`),
             h('dt', null, '单会话采样上限'), h('dd', null, `${fmtInt(data?.settings?.maxSessionChars)} 字符`),
@@ -777,10 +801,19 @@ window.__ModuleLoader__.load({
     function ConsoleBody(props) {
       const [tab, setTab] = useState('overview')
       const [selected, setSelected] = useState('')
+      const [currency, setCurrency] = useState(DISPLAY.currency)
       const [data, error, refresh] = useDashboard(selected, 5000)
       useEffect(() => {
         if (!selected && data?.sessions?.length) setSelected(data.sessions[0].id)
       }, [data, selected])
+      useEffect(() => {
+        DISPLAY.rate = Number(data?.settings?.usdCnyRate) || 7.1
+      }, [data?.settings?.usdCnyRate])
+      const toggleCurrency = () => {
+        const next = currency === 'USD' ? 'CNY' : 'USD'
+        DISPLAY.currency = next
+        setCurrency(next)
+      }
       const select = (id) => { setSelected(id); setTab('context') }
       return h('div', { className: 'sd-console' },
         h('header', { className: 'sd-console-head' },
@@ -791,6 +824,10 @@ window.__ModuleLoader__.load({
             key: id, className: `sd-tab ${tab === id ? 'active' : ''}`, onClick: () => setTab(id),
           }, label))),
           h('div', { className: 'sd-head-actions' },
+            h('button', {
+              className: 'sd-currency', type: 'button', onClick: toggleCurrency,
+              title: `USD → CNY ${DISPLAY.rate}`,
+            }, currency === 'USD' ? '$ USD' : '¥ CNY'),
             error ? h(Pill, { tone: 'warn' }, '连接异常') : null,
             h('button', { className: 'sd-icon-btn', title: COPY.close, onClick: () => bus.set(false) }, h(Icon, { name: 'close', size: 18 })))),
         h('div', { className: 'sd-console-body' },
@@ -865,6 +902,8 @@ window.__ModuleLoader__.load({
 .sd-tab:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .sd-tab.active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary);font-weight:650}
 .sd-head-actions{display:flex;align-items:center;gap:8px;flex:none}
+.sd-currency{border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);border-radius:8px;padding:5px 8px;font:inherit;font-size:10.5px;font-weight:650;cursor:pointer;white-space:nowrap}
+.sd-currency:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .sd-icon-btn{width:30px;height:30px;border:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary);border-radius:8px;display:grid;place-items:center;cursor:pointer}
 .sd-icon-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .sd-console-body{flex:1;min-height:0;overflow:auto;padding:20px 22px 26px;background:var(--dsw-alias-bg-base)}

@@ -1,6 +1,6 @@
 {
   "name": "super-dsh",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Super DSH — layered long-context archive, Super Agent Session links, API cost/anomaly monitoring, and PowerShell 7 provisioning for DeepSeek Harness.",
   "license": "MIT",
   "private": true,

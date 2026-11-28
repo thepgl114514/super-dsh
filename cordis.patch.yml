@@ -10,7 +10,10 @@
         chapterChars: 26000
         maxSessionChars: 700000
         maxChapterCalls: 6
-        dailyBudgetUsd: 2
+        maxContextTokens: 0
+        maxOutputTokens: 0
+        maxConcurrency: 0
+        usdCnyRate: 7.1
         officialGapWarningUsd: 0.5
         hourlyCallWarning: 120
         minuteCallWarning: 20

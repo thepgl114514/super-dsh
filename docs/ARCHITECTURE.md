@@ -77,7 +77,7 @@ Hardening:
 - Commands must match an extracted command prefix.
 - Quotes must be exact substrings of the chapter text.
 - Any failure produces a heuristic summary and `degraded: true`.
-- Daily budget and `maxChapterCalls` (default 6) bound cost.
+- There is no daily budget feature. `maxChapterCalls` bounds each refresh; context/output/concurrency are user settings with `0` meaning the platform maximum.
 - Index calls use the lowest supported reasoning effort; this cuts reasoning tokens without changing the archive schema.
 - Tool output larger than `toolOutputPreview` (default 600, auto-tune 400) is reduced to a preview; errors keep 1.8k. Exact output is still available through `read`.
 - The archive card is a fixed, tiny pointer by default (`contextCardMode: minimal`), so it does not rewrite the prompt prefix and invalidate provider cache.
