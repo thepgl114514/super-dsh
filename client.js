@@ -23,17 +23,6 @@ window.__ModuleLoader__.load({
         ['overview', '总览'], ['context', '上下文'], ['agent', 'Super Agent'],
         ['security', 'API 安全'], ['settings', '设置'], ['about', '关于'],
       ],
-      modes: [
-        ['auto', '自动', '跟随任务复杂度'],
-        ['fast', '极速', '简单任务直接答'],
-        ['ppt', 'PPT', '大纲→页面→校验'],
-        ['code', '代码', '读文件→最小改→测试'],
-        ['paper', '论文', '结构→引用→证据'],
-        ['data', '数据', '口径→公式→校验'],
-        ['research', '研究', '检索→来源→结论'],
-        ['translate', '翻译', '术语→语气→格式'],
-        ['writing', '写作', '提纲→正文→自检'],
-      ],
       loading: '正在读取 Super DSH 数据…',
       empty: '还没有数据。',
       refresh: '整理当前会话',
@@ -68,6 +57,13 @@ window.__ModuleLoader__.load({
       if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(2)} MB`
       if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`
       return `${Math.round(n)} B`
+    }
+
+    function fmtTokensCompact(value) {
+      const n = Number(value) || 0
+      if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`
+      if (n >= 1000) return `${Math.round(n / 1000)}K`
+      return String(Math.round(n))
     }
 
     function fmtInt(value) {
@@ -330,7 +326,6 @@ window.__ModuleLoader__.load({
             sub: `${today.calls || 0} 次调用 · ${fmtInt((today.input || 0) + (today.cacheRead || 0) + (today.cacheWrite || 0) + (today.output || 0))} tokens`,
             tone: (today.costUsd || 0) > 0 ? 'accent' : '',
           }),
-          h(Kpi, { label: '平台缓存折扣', value: fmtMoney(cache.platformDiscountUsd ?? cache.savingsUsd), sub: `DeepSeek 缓存体系带来 · 命中 ${((cache.hitRate || 0) * 100).toFixed(1)}% · 不计入插件节省` }),
           h(Kpi, { label: '已建档会话', value: String(indexes.length), sub: `${chapters} 个章节 · 自动索引${data?.settings?.autoIndex ? '开启' : '关闭'}` }),
           h(Kpi, { label: 'Super Agent', value: String(groups.length), sub: '跨会话共享目录与摘要' }),
           h(Kpi, {
@@ -651,7 +646,6 @@ window.__ModuleLoader__.load({
         h('div', { className: 'sd-kpis' },
           h(Kpi, { label: '今日花费（精确）', value: fmtMoney(today.costUsd), sub: `${today.calls || 0} 次调用 · ${priceTier === 'peak' ? '峰时价' : priceTier === 'off-peak' ? '谷时价' : '标准价'}`, tone: 'accent' }),
           h(Kpi, { label: '今日 Token', value: fmtInt(today.totalTokens), sub: `未缓存 ${fmtInt(today.input)} · 缓存命中 ${fmtInt(today.cacheRead)} · 输出 ${fmtInt(today.output)}` }),
-          h(Kpi, { label: '平台缓存折扣', value: fmtMoney(cache.platformDiscountUsd ?? cache.savingsUsd), sub: `DeepSeek 缓存体系 · 命中 ${((cache.hitRate || 0) * 100).toFixed(1)}% · 非插件节省`, tone: 'accent' }),
           h(Kpi, { label: '7 天 / 30 天', value: fmtMoney(usage.week?.costUsd), sub: `30 天 ${fmtMoney(usage.month?.costUsd)} · ${usage.week?.calls || 0}/${usage.month?.calls || 0} 次` })),
         exact || ledgerUsage ? h(Card, null,
           h('div', { className: 'sd-card-head' },
@@ -714,36 +708,6 @@ window.__ModuleLoader__.load({
       return Number(official?.amountUsd) || 0
     }
 
-    function ModeDock() {
-      const [open, setOpen] = useState(false)
-      const [data, error, refresh] = useDashboard('', 'all', 30000)
-      const mode = data?.settings?.mode || 'auto'
-      const current = COPY.modes.find((item) => item[0] === mode) || COPY.modes[0]
-      const choose = async (id) => {
-        setOpen(false)
-        try { await apiPost({ action: 'setMode', mode: id }); await refresh() } catch (err) { alert(String(err?.message ?? err)) }
-      }
-      return h('div', { className: 'sd-modedock' },
-        open ? h('div', { className: 'sd-mode-menu' },
-          h('div', { className: 'sd-mode-menu-head' },
-            h('div', { className: 'sd-eyebrow' }, 'SUPER DSH MODES'),
-            h('div', { className: 'sd-dim', style: { fontSize: 10 } }, '模式只改变回答路径，不改变模型能力上限')),
-          COPY.modes.map(([id, label, desc]) => h('button', {
-            key: id, className: `sd-mode-item${id === mode ? ' active' : ''}`,
-            onClick: () => choose(id), type: 'button',
-          },
-            h('span', { className: 'sd-mode-item-label' }, label),
-            h('span', { className: 'sd-mode-item-desc' }, desc),
-            id === mode ? h('span', { className: 'sd-mode-check' }, '✓') : null))) : null,
-        h('button', {
-          className: 'sd-mode-fab', type: 'button', title: '选择 Super DSH 工作模式',
-          onClick: () => setOpen((value) => !value),
-        },
-          h('span', { className: 'sd-mode-dot' }),
-          h('span', { className: 'sd-mode-name' }, current[1]),
-          h('span', { className: 'sd-mode-caret' }, open ? '×' : '⌃')),
-        error ? h('span', { className: 'sd-mode-error', title: error }, '!') : null)
-    }
     function SettingsTab(props) {
       const data = props.data
       const refresh = props.refresh
@@ -982,12 +946,23 @@ window.__ModuleLoader__.load({
       const today = data?.usage?.today || {}
       const status = data?.powerShell
       const chapters = (data?.indexes || []).reduce((sum, item) => sum + (item.chapters || 0), 0)
+      const compression = data?.current?.compression || data?.indexes?.[0]?.compression || {}
+      const full = Number(compression.fullChars) || 0
+      const savedChars = Math.max(0, Number(compression.savedChars) || 0)
+      const savedTokens = Math.round(savedChars / 2.6)
+      const savedPercent = full > 0 ? savedChars / full : 0
       return h('button', {
         className: 'sd-strip', type: 'button', onClick: () => bus.set(true),
-        title: '打开 Super DSH 控制台',
+        title: full > 0
+          ? `当前会话预计已省 ${Math.round(savedPercent * 100)}% · 约 ${fmtTokensCompact(savedTokens)} Tokens（按档案读取估算，不等于账单）`
+          : '当前会话尚未建立档案；建立后这里会显示预计节省',
       },
       h('span', { className: 'sd-strip-dot' }),
       h('span', { className: 'sd-strip-brand' }, 'Super DSH'),
+      h('span', { className: 'sd-strip-auto' }, '自动'),
+      h('span', { className: 'sd-strip-sep' }),
+      h('span', { className: 'sd-strip-save' }, `省 ${Math.round(savedPercent * 100)}%`),
+      h('span', { className: 'sd-strip-tokens' }, `≈${fmtTokensCompact(savedTokens)}`),
       h('span', { className: 'sd-strip-sep' }),
       h('span', null, fmtMoney(today.costUsd)),
       h('span', { className: 'sd-strip-sep' }),
@@ -1002,23 +977,11 @@ window.__ModuleLoader__.load({
 .sd-strip:hover{border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-interactive-bg-hover)}
 .sd-strip-dot{width:6px;height:6px;border-radius:50%;background:#f26522;box-shadow:0 0 0 3px color-mix(in srgb,#f26522 16%,transparent);flex:none}
 .sd-strip-brand{font-weight:650;color:var(--dsw-alias-label-primary)}
+.sd-strip-auto{font-size:9px;color:var(--dsw-alias-label-tertiary);border:1px solid var(--dsw-alias-border-l1);border-radius:5px;padding:2px 4px;line-height:1}
+.sd-strip-save{color:#f26522;font-weight:700}
+.sd-strip-tokens{color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
 .sd-strip-sep{width:1px;height:10px;background:var(--dsw-alias-border-l1);flex:none}
 .sd-strip-ps{font-weight:600}.sd-strip-ps.ok{color:var(--dsw-alias-state-success-primary)}.sd-strip-ps.warn{color:var(--dsw-alias-state-warn-primary)}
-.sd-modedock{position:fixed;right:18px;bottom:18px;z-index:9000;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:auto}
-.sd-mode-fab{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);box-shadow:0 8px 24px rgba(0,0,0,.22);font:inherit;font-size:11.5px;font-weight:650;cursor:pointer}
-.sd-mode-fab:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.sd-mode-dot{width:7px;height:7px;border-radius:50%;background:#f26522;box-shadow:0 0 0 3px color-mix(in srgb,#f26522 18%,transparent)}
-.sd-mode-caret{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1}
-.sd-mode-menu{width:286px;padding:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-base);box-shadow:0 18px 50px rgba(0,0,0,.28)}
-.sd-mode-menu-head{padding:2px 4px 9px;border-bottom:1px solid var(--dsw-alias-border-l1);margin-bottom:7px}
-.sd-mode-item{display:grid;grid-template-columns:54px 1fr 14px;align-items:center;gap:6px;width:100%;padding:8px 6px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;text-align:left;cursor:pointer}
-.sd-mode-item:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.sd-mode-item.active{background:color-mix(in srgb,#f26522 12%,transparent);color:var(--dsw-alias-label-primary)}
-.sd-mode-item-label{font-size:11px;font-weight:700;color:var(--dsw-alias-label-primary)}
-.sd-mode-item-desc{font-size:9px;color:var(--dsw-alias-label-tertiary);line-height:1.25}
-.sd-mode-check{color:#f26522;font-weight:800;text-align:right}
-.sd-mode-error{font-size:9px;color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-bg-base);border-radius:50%;width:14px;height:14px;display:grid;place-items:center;position:absolute;right:-4px;top:-4px}
-.sd-overlay{position:fixed;inset:0;z-index:2147482000;background:var(--dsw-alias-bg-mask-1,rgba(15,17,21,.52));display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;backdrop-filter:blur(2px)}
 .sd-dialog{width:min(1080px,96vw);height:min(820px,92vh);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l2);border-radius:16px;box-shadow:0 24px 80px rgba(0,0,0,.28);overflow:hidden;display:flex;flex-direction:column}
 .sd-embedded{max-width:1080px;margin:0 auto}
 .sd-console{display:flex;flex-direction:column;height:100%;min-height:0;font-size:13px;color:var(--dsw-alias-label-primary)}
@@ -1214,10 +1177,6 @@ window.__ModuleLoader__.load({
           name: 'shell.overlay', id: 'super-dsh-console', order: 50,
         }, ConsoleHost))
 
-        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-          name: 'shell.overlay', id: 'super-dsh-mode-dock', order: 49,
-        }, ModeDock))
-
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section', id: 'super-dsh', order: 440, label: 'Super DSH',
         }, SettingsSection))
@@ -1225,5 +1184,7 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
+
 
 

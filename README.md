@@ -55,7 +55,7 @@ dsh plugin --profile desktop add github:thepgl114514/super-dsh
 5. Check **API Security** and enter the provider's official daily total to detect unrecorded calls.
 6. Open **Settings → PowerShell 7** to install/verify PowerShell 7.
 7. The console follows the current Session by default; switch **Settings → Data range** to “All conversations” for machine-wide totals.
-8. Use the bottom-right **Mode** dock for Auto, Fast, PPT, Code, Paper, Data, Research, Translate and Writing. Automatic reasoning downgrade is disabled; Fast is explicit opt-in only.
+8. **Fully automatic routing** classifies the task: short/simple requests answer directly at low reasoning; complex code/paper/PPT/data/multi-step requests use high reasoning and the full tool path. There is no manual mode dock; uncertain cases default to complex.
 9. **Overview → Live tool output** is strict-lossless: only JSON/JSONL whitespace normalization is applied. Ordinary text, logs and errors pass through unchanged; no truncation, replacement or dedupe. Large originals can still be spilled and retrieved with `super_expand`.
 
 Full Chinese manual: [README.zh-CN.md](README.zh-CN.md). Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Privacy: [docs/PRIVACY.md](docs/PRIVACY.md).

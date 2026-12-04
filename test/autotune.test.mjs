@@ -7,17 +7,28 @@ const hardware = {
   diskFreeGB: 100, diskTotalGB: 500, node: '24', host: 'test',
 }
 
-test('short histories keep auto-index off to avoid index cost', () => {
+test('very short histories keep auto-index off to avoid index cost', () => {
   const rec = recommendSettings({
     hardware,
     routes: [{ provider: 'deepseek-official', model: 'deepseek-flash', contextWindow: 1000000 }],
-    sessions: [{ sizeBytes: 4000 }],
+    sessions: [{ sizeBytes: 1000 }],
     current: { provider: 'deepseek-official', model: 'deepseek-flash' },
   })
   assert.equal(rec.autoIndex, false)
   assert.equal(rec.contextCardMode, 'minimal')
   assert.equal(rec.indexReasoningEffort, 'high')
   assert.ok(rec.maxSessionChars >= 120000)
+})
+
+test('4k histories start auto-index early for the savings meter', () => {
+  const rec = recommendSettings({
+    hardware,
+    routes: [{ provider: 'deepseek-official', model: 'deepseek-flash', contextWindow: 1000000 }],
+    sessions: [{ sizeBytes: 4000 }],
+    current: { provider: 'deepseek-official', model: 'deepseek-flash' },
+  })
+  assert.equal(rec.autoIndex, true)
+  assert.equal(rec.autoIndexMinNewChars, 1000)
 })
 
 test('long histories enable index with bounded calls', () => {
@@ -44,4 +55,5 @@ test('low RAM lowers the sampled window', () => {
   assert.ok(rec.maxSessionChars <= 262144)
   assert.equal(rec.autoIndex, true)
 })
+
 

@@ -134,7 +134,7 @@ The `tokenUsage` projection from `ctx.sessionProjections.stateOf(session, 'token
 
 ## 9a. Auto-tune
 
-`lib/autotune.js` reads CPU, RAM, disk, DSH model routes/context windows, session sizes, and cache hit rate, then chooses indexing and read settings. `index.js` applies the recommendation after startup when `autoTune` is enabled and the hardware/model/session-size fingerprint changed. It is deliberately conservative for short histories: indexing costs tokens, so it stays off until repeated archive reads can repay that cost. Indexing stays on the verified current route by default; a nominally free route is not selected just because its catalog price is zero, because a missing/expired credential would produce AUTH failures and force heuristic archives.
+`lib/autotune.js` reads CPU, RAM, disk, DSH model routes/context windows, session sizes, and cache hit rate, then chooses indexing and read settings. `index.js` applies the recommendation after startup when `autoTune` is enabled and the hardware/model/session-size fingerprint changed. It starts auto-indexing from a modest ~4k-character history so the composer savings meter becomes useful early; very short sessions stay off. Indexing stays on the verified current route by default. Indexing stays on the verified current route by default; a nominally free route is not selected just because its catalog price is zero, because a missing/expired credential would produce AUTH failures and force heuristic archives.
 
 `usage.json`:
 
@@ -192,3 +192,4 @@ The result is verified by the built-in `pwsh` tool reporting `PSVersion 7.7.0` /
 - Cost estimation depends on a user-maintained price table.
 - The API only sees LLM calls that pass through this Host.
 - PowerShell provisioning depends on winget and network access.
+

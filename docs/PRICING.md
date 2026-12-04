@@ -113,25 +113,11 @@ Super DSH 1.6.0 将价目扩展到 37 条，覆盖六大模型家族。以下为
 
 `our-free-model` 与 `our-free-model-region` 按 0 计费，并在界面显示“免费”。免费额度可能受上游限制；它不会让 `tokenUsage` 失真。
 
-## 5. 平台缓存折扣（不计入插件节省）
-
-Super DSH 同时计算：
-
-```text
-noCacheCost = (input + cacheRead + cacheWrite) × inputRate
-            + output × outputRate
-
-cacheSavings = max(0, noCacheCost - actualCost)
-cacheHitRate = cacheRead / (input + cacheRead + cacheWrite)
-```
-
-这样你能看到“如果不命中缓存要花多少”，而不是只看到总 Token。这部分折扣来自 DeepSeek 平台的缓存体系，不能算作 Super DSH 的节省，也不会从总开支中再次扣除。
-
-## 6. 自动调优如何省钱
+## 5. 自动调优如何省钱
 
 自动调优选择：
 
-- 短会话不索引（索引成本 > 读取收益）；
+- 极短会话才不索引（约 4k 字符即开始建档）；
 - 长会话使用较大章节（减少 AI 调用次数）；
 - 低内存机器缩小采样窗口；
 - 索引模型优先沿用已验证的当前路由；只有用户显式指定时才切换，避免因免费路由凭据失效而产生 AUTH 失败；

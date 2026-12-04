@@ -6,7 +6,7 @@
       name: super-dsh
       config:
         autoIndex: true
-        autoIndexMinNewChars: 1800
+        autoIndexMinNewChars: 1000
         chapterChars: 26000
         maxSessionChars: 700000
         maxChapterCalls: 6
@@ -27,4 +27,5 @@
         pwshPath: ''
         pricing: {}
         deepseekHolidays: []
+
 

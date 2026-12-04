@@ -76,7 +76,6 @@ function readConfig(config) {
     indexModel: String(valueOf(config, 'indexModel', '') || ''),
     indexReasoningEffort: String(valueOf(config, 'indexReasoningEffort', 'high') || 'high'),
     contextCardMode: String(valueOf(config, 'contextCardMode', 'minimal') || 'minimal'),
-    mode: String(valueOf(config, 'mode', 'auto') || 'auto'),
     // Quality is the hard constraint: no automatic reasoning downgrade.
     autoFast: false,
     liveCompress: valueOf(config, 'liveCompress', true) !== false,
@@ -372,29 +371,35 @@ export function apply(ctx, rawConfig) {
     '质量红线：档案摘要只用于定位，不作为事实源；任何会影响结论的数字、命令、引用，必须用 `read` 回到原文核对。归档是派生缓存，不是会话日志本身。',
   ].join('\n')
 
-  const MODE_IDS = ['auto', 'fast', 'ppt', 'code', 'paper', 'data', 'research', 'translate', 'writing']
+  const AUTO_GUIDANCE = [
+    '全自动任务路由（无手动模式）：',
+    '- 简单、短、自包含的问题：直接回答，不为了展示过程展开长推理，不调用无关工具。',
+    '- 复杂、长、多步骤、代码/文件/论文/PPT/数据/研究任务：必须完整推理、使用必要工具、核对证据后再回答；不允许用一句话带过，不允许跳过验证。',
+    '- 不确定时按复杂任务处理。模型能力、输出上限和工具集不因自动路由而降低。',
+  ].join('\n')
 
-  function modeGuidance(mode) {
-    switch (mode) {
-      case 'fast':
-        return '极速模式：先直接给出答案，最多 3 步；简单任务不要调用档案或工具，除非缺少关键信息；不要为了展示过程而展开推理。'
-      case 'ppt':
-        return 'PPT 模式：先用 3–5 行确认主题、受众、页数；再按“封面→问题→方案→证据/数据→结论”搭大纲并生成 .pptx。图表要有数据来源，页面文字要短；完成后校验页数、文字溢出和数字口径。'
-      case 'code':
-        return '代码模式：先读相关文件再改；最小改动，不重构无关代码；能运行就运行测试；最终说明改了什么、如何验证、还有什么风险。'
-      case 'paper':
-        return '论文模式：按“摘要→引言→相关工作→方法→实验/结果→讨论→参考文献”组织；只引用可验证来源，不编造数据、DOI 或结论；方法与局限要写清楚。'
-      case 'data':
-        return '数据模式：先确认口径、单位和时间范围；公式/透视/统计要可复现；输出关键校验数；不要把估算值写成实测值。'
-      case 'research':
-        return '研究模式：先检索再回答；区分事实、推断和观点；给出可点击来源；冲突来源要并列说明，不要只挑支持结论的一条。'
-      case 'translate':
-        return '翻译模式：保持原文事实、语气、术语和格式；不增删信息；专有名词首次出现可保留原文；只给译文，除非用户要求解释。'
-      case 'writing':
-        return '写作模式：先定受众与目的，再列提纲；正文具体、少套话；保留用户给定的事实与数字；完成后自检逻辑和重复。'
-      default:
-        return '先判断任务是否需要外部证据或文件；需要时再使用工具或档案，不需要时直接回答。不要为了展示过程而展开无关推理。'
+  function lastUserText(options) {
+    const messages = Array.isArray(options?.messages) ? options.messages : []
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index]
+      if (message?.role !== 'user') continue
+      const blocks = Array.isArray(message.content) ? message.content : []
+      return blocks.map((block) => typeof block?.text === 'string' ? block.text : '').join(' ').trim()
     }
+    return ''
+  }
+
+  function classifyTask(options) {
+    if (options?.purpose) return 'aux'
+    const text = lastUserText(options)
+    if (!text) return 'normal'
+    const complex = /```|https?:\/\/|\b(file|path|repo|test|build|install|debug|error|stack|api|json|sql|git|npm|pnpm|python|typescript|ppt|pptx|paper|thesis|spreadsheet|excel|csv|dataset|architecture|refactor|deploy)\b/i.test(text)
+      || /设计|实现|修改|重构|分析|对比|调研|论文|幻灯片|PPT|表格|代码|部署|测试|排查|修复|架构|方案|数据|公式|引用|来源|多步|完整/.test(text)
+      || text.length >= 260
+      || (text.match(/[？?]/g) || []).length >= 2
+    if (complex) return 'deep'
+    if (text.length <= 120 && !/[，。；：]/u.test(text)) return 'quick'
+    return 'normal'
   }
 
   ctx.inject(['systemPrompt'], (scoped) => {
@@ -417,7 +422,7 @@ export function apply(ctx, rawConfig) {
         const dispose = target.effect(() => target.systemPrompt.context({
           name: 'super-dsh:archive',
           order: 9100,
-          text: () => [modeGuidance(settings.mode), indexer.contextCard(id)].filter(Boolean).join('\n\n'),
+          text: () => [AUTO_GUIDANCE, indexer.contextCard(id)].filter(Boolean).join('\n\n'),
         }), `super-dsh: archive card ${id}`)
         agentDisposers.set(id, dispose)
       }
@@ -458,11 +463,14 @@ export function apply(ctx, rawConfig) {
       aux: Boolean(options?.purpose),
       input: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0,
       status: 'ok', error: '', finishKind: '', durationMs: 0,
-      mode: settings.mode || 'auto', fastPath: false,
+      route: 'normal', fastPath: false,
     }
-    // Never change model reasoning or output settings here. Quality is a hard
-    // constraint; modes only change prompt guidance, not model capability.
-    record.fastPath = false
+    const route = classifyTask(options)
+    record.route = route
+    record.fastPath = route === 'quick'
+    if (route === 'quick' || route === 'deep') {
+      try { options.reasoningEffort = route === 'quick' ? 'low' : 'high' } catch {}
+    }
     let closed = false
     const close = () => {
       if (closed) return
@@ -736,7 +744,6 @@ export function apply(ctx, rawConfig) {
         indexModel: indexer.config.indexModel,
         indexReasoningEffort: indexer.config.indexReasoningEffort,
         contextCardMode: indexer.config.contextCardMode,
-        mode: settings.mode || 'auto',
         autoFast: false,
         liveCompress: liveStats.enabled,
         liveDedupe: liveStats.dedupe,
@@ -939,15 +946,6 @@ export function apply(ctx, rawConfig) {
         live.stats.byTool.clear()
         live.stats.recent.length = 0
         sendJson(res, 200, { ok: true })
-        return
-      }
-      if (action === 'setMode') {
-        const mode = String(body.mode ?? 'auto')
-        if (!MODE_IDS.includes(mode)) throw new Error(`mode must be one of: ${MODE_IDS.join(', ')}`)
-        settings.mode = mode
-        indexer.setConfig({ mode })
-        await store.write('settings.json', settings)
-        sendJson(res, 200, { ok: true, mode })
         return
       }
       if (action === 'setContextCardMode') {
